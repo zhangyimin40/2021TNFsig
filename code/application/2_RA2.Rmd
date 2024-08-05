@@ -1,0 +1,240 @@
+---
+title: "R Notebook"
+output:
+  pdf_document: default
+  html_notebook: default
+---
+# library
+```{r include=FALSE}
+path="W:/2022Meta"
+# path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+
+wd1<-paste0(path)
+wd<-paste0(path,"/Data/patient/2-RA")
+ff<-paste0(path,"/Figure/patient/2-RA")#figures
+tf<-paste0(path,"/Table/patient/2-RA")#tables
+
+dir.create(wd,showWarnings = F)
+dir.create(ff,showWarnings = F)
+dir.create(tf,showWarnings = F)
+output<-"F"  #T or F
+
+pack=c("singscore","ggplot2","export","msigdbr")
+# BiocManager::install(pack)
+lapply(pack,library,character.only = T,verbose=F)
+```
+
+# singscore
+```{r}
+count<-read.csv(paste0(wd,"/rna.csv"))
+gene<-count[,1]
+count<-count[,-1]
+rownames(count)<-make.names(gene,unique=T)
+
+samples<-read.csv(paste0(wd,"/Sample_info.csv"))
+
+load(paste0(wd,"/../../../signature/3signature_1.RData"))
+load(paste0(wd,"/../../../signature/DEsigup.RData"))
+load(paste0(wd,"/../../../signature/DEsigdown.RData"))
+sig1=pr2$DEup
+sig2=pr2$DEdown
+sig1=DESigup[[15]] #>=14 freq
+rm(sig2)
+# gs<-msigdbr(species = "human", category = "H")
+# sig1<-unique(gs$gene_symbol[which(gs$gs_name=="HALLMARK_TNFA_SIGNALING_VIA_NFKB")])
+# rm(sig2)
+tab<-data.frame(id=samples$sample,tnfscore="")
+exp<-count
+exp[1:5,1:5]
+meta<-samples
+
+# RA feature. RA score
+feature<-read.csv(paste0(wd,"/../RAfeature.csv"),header = T)
+f2<-subset(feature,T.test.RA.HC._adj.P.Val<0.0005)
+f2$Name<-unlist(lapply(f2$Name,function(x){strsplit(x,":")[[1]][2]}))
+sig3<-unique(f2$Name[which(f2$T.test.RA.HC._t>0)]) #3325
+sig4<-unique(f2$Name[which(f2$T.test.RA.HC._t<0)]) #3127
+length(sig3) #3252
+length(sig4) #2979
+```
+
+
+```{r}
+x<-exp
+rankData <- rankGenes(x)
+if(exists("sig2")==T){
+  scoredf <- simpleScore(rankData, upSet = sig1,downSet = sig2)
+scoredf
+plotRankDensity(rankData[,2,drop = FALSE], upSet = sig1, 
+                downSet = sig2, isInteractive = FALSE)
+}else{
+  scoredf <- simpleScore(rankData, upSet = sig1)
+plotRankDensity(rankData[,2,drop = FALSE], upSet = sig1,isInteractive = FALSE)
+}
+scoredf1 <- simpleScore(rankData, upSet = sig3,downSet = sig4)
+
+# Sample annotations
+plotDispersion(scoredf,annot = meta$group,isInteractive = FALSE)
+```
+
+## Target gene vs signature
+```{r,eval=F}
+rownames(exp)[grep("^TNF$",rownames(exp))]
+tab<-data.frame(TNFexp=as.numeric(exp[which(rownames(exp)%in%c("TNF","TNFA","TNLG1F","TNFSF2")),]),Score=scoredf$TotalScore,Group=meta$group)
+ggplot(tab,aes(x=TNFexp,y=Score,color=Group))+
+  geom_point()+
+  theme_classic()  
+```
+
+# score+group
+```{r}
+#http://www.sthda.com/english/articles/24-ggpubr-publication-ready-plots/
+samples$tnfscore<-scoredf$TotalScore
+samples$rascore<-scoredf1$TotalScore
+samples$time<-as.factor(samples$time)
+samples$group1<-paste(samples$group,samples$time,sep="_")
+samples$group2<-paste(samples$treat,samples$time,sep="_")
+base1<-mean(samples$tnfscore[which(samples$group1=="Healthy_0month")])
+base2<-mean(samples$tnfscore[which(samples$group1=="Healthy_3month")])
+
+samples$scorediff<-0
+samples$scorediff[which(samples$time=="0month")]<-samples$tnfscore[which(samples$time=="0month")]-base1
+samples$scorediff[which(samples$time=="3month")]<-samples$tnfscore[which(samples$time=="3month")]-base2
+
+samples$patientdiff<-0
+for(i in 1:length(unique(samples$patient))){
+  p<-unique(samples$patient)[i]
+  s<-samples$scorediff[which(samples$patient==p)]
+  samples$patientdiff[which(samples$patient==p)[2]]<-s[2]-s[1]
+}
+
+samples$patientdiffra<-0
+for(i in 1:length(unique(samples$patient))){
+  p<-unique(samples$patient)[i]
+  s<-samples$rascore[which(samples$patient==p)]
+  samples$patientdiffra[which(samples$patient==p)[2]]<-s[2]-s[1]
+}
+```
+
+
+```{r}
+ggplot(samples,aes(x=time,y=tnfscore))+
+  geom_violin(aes(fill = time), trim = FALSE) + 
+  geom_boxplot(width=0.1, fill="white")+
+  #labs(title="Plot of length  by dose",x="Dose (mg)", y = "Length")+
+  theme_classic()+
+  #xlim("Pre","Post")+
+  labs(x="Time point",y="TNF score")+
+  scale_fill_manual(values=c("#fff2fb","#ffa8ae"))
+if(output=="T"){
+  graph2ppt(file=paste0(ff,"/2group.pptx"),width=4,height=3)}
+
+# l<-c("Responder_Pre","Responder_Post","Mod-Responder_Pre","Mod-Responder_Post","Non-Responder_Pre","Non-Responder_Post")
+# samples$group1<-factor(samples$group1,levels=l)
+ggplot(samples,aes(x=group1,y=tnfscore))+
+  geom_violin(aes(fill = time), trim = FALSE) + 
+  geom_boxplot(width=0.1, fill="white")+
+  labs(title="TNF score",x="Treat", y = "Score")+
+  theme_classic()+
+  scale_fill_manual(values=c("#fff2fb","#ffa8ae","#fff2fb","#ffa8ae","#fff2fb","#ffa8ae"))+
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1))
+
+ggplot(samples,aes(x=group1,y=scorediff))+
+  geom_violin(aes(fill = time), trim = FALSE) + 
+  geom_boxplot(width=0.1, fill="white")+
+  labs(title="TNF score(-healthy baseline)",x="Treat", y = "Score")+
+  theme_classic()+
+  scale_fill_manual(values=c("#fff2fb","#ffa8ae","#fff2fb","#ffa8ae","#fff2fb","#ffa8ae"))+
+  #geom_text(aes(label = n), data = summ)+
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1))
+
+ggplot(subset(samples,time=="3month"),aes(x=group1,y=patientdiff))+
+  geom_violin(aes(fill = time), trim = FALSE) + 
+  geom_boxplot(width=0.1, fill="white")+
+  labs(title="TNF score diff(after-before)",x="Treat", y = "Score")+
+  theme_classic()+
+  scale_fill_manual(values=c("#fff2fb","#ffa8ae","#fff2fb","#ffa8ae","#fff2fb","#ffa8ae"))+
+  #geom_text(aes(label = n), data = summ)+
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1))
+```
+
+```{r}
+ggplot(samples,aes(x=time,y=rascore))+
+  geom_violin(aes(fill = time), trim = FALSE) + 
+  geom_boxplot(width=0.1, fill="white")+
+  #labs(title="Plot of length  by dose",x="Dose (mg)", y = "Length")+
+  theme_classic()+
+  #xlim("Pre","Post")+
+  labs(x="Time point",y="RA score")+
+  scale_fill_manual(values=c("lightskyblue1","steelblue1"))
+if(output=="T"){
+  graph2ppt(file=paste0(ff,"/2group.pptx"),width=4,height=3)}
+
+# l<-c("Responder_Pre","Responder_Post","Mod-Responder_Pre","Mod-Responder_Post","Non-Responder_Pre","Non-Responder_Post")
+# samples$group1<-factor(samples$group1,levels=l)
+ggplot(samples,aes(x=group1,y=rascore))+
+  geom_violin(aes(fill = time), trim = FALSE) + 
+  geom_boxplot(width=0.1, fill="white")+
+  labs(title="RA score",x="Treat", y = "Score")+
+  theme_classic()+
+  scale_fill_manual(values=c("lightskyblue1","steelblue1","lightskyblue1","steelblue1","lightskyblue1","steelblue1"))+
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1))
+
+ggplot(subset(samples,time=="3month"),aes(x=group1,y=patientdiffra))+
+  geom_violin(aes(fill = time), trim = FALSE) + 
+  geom_boxplot(width=0.1, fill="white")+
+  labs(title="RA score diff(after-before)",x="Treat", y = "Score")+
+  theme_classic()+
+  scale_fill_manual(values=c("lightskyblue1","steelblue1","lightskyblue1","steelblue1","lightskyblue1","steelblue1"))+
+  #geom_text(aes(label = n), data = summ)+
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1))
+```
+
+
+
+```{r,eval=F}
+l<-unique(samples$group1)
+statab<-data.frame(matrix(nrow=length(l),ncol=1))
+rownames(statab)<-l
+names(statab)<-"Mean score"
+for(i in 1:length(l)){
+  a<-samples$scorediff[which(samples$group1==l[i])]
+  statab[i,1]=mean(a)
+}
+```
+
+
+## t test, anova
+```{r}
+#t test for pre and post
+s1<-subset(samples,group1=="Healthy_0month")$tnfscore
+s2<-subset(samples,group1=="Healthy_3month")$tnfscore
+t.test(s1,s2)
+
+s1<-subset(samples,group1=="RA_TNFi_0month")$tnfscore
+s2<-subset(samples,group1=="RA_TNFi_3month")$tnfscore
+t.test(s1,s2)
+
+s1<-subset(samples,group1=="RA_MTX_0month")$tnfscore
+s2<-subset(samples,group1=="RA_MTX_3month")$tnfscore
+t.test(s1,s2)
+
+s1<-subset(samples,group1=="RA_TNFi_0month")$scorediff
+s2<-subset(samples,group1=="RA_TNFi_3month")$scorediff
+t.test(s1,s2)
+
+s1<-subset(samples,group1=="RA_MTX_0month")$scorediff
+s2<-subset(samples,group1=="RA_MTX_3month")$scorediff
+t.test(s1,s2)
+```
+
+
+```{r,eval=F}
+#anova
+t<-subset(samples,group=="RA_TNFi")
+t$group1<-as.factor(t$group1)
+m <- lm(t$scorediff~t$group1)
+anova(m)
+```
+

@@ -1,0 +1,244 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+# library
+```{r}
+ff<-"W:/2022Meta/Figure/application/1-RA"#figures
+tf<-"W:/2022Meta/Table/application/1-RA"#tables
+wd<-paste0("W:/2022Meta/Data/patient/1-RA")
+# ff<-"/home/users/allstaff/zhang.yim/2022Meta/Figure/application/1-RA"
+# wd<-"/home/users/allstaff/zhang.yim/2022Meta/Data/patient/1-RA"
+# tf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/application/1-RA"
+# wd<-paste0(/Users/yumi/Downloads/protein/",Projectno)
+# tf<-paste0(wd,"/Table")
+# ff<-paste0(wd,"/Figure")
+dir.create(ff,showWarnings = F)
+dir.create(tf,showWarnings = F)
+output<-"F"  #T or F
+Projectno=""
+
+#BiocManager::install(c("singscore","ggplot2","survival","survminer"，‘gprofiler2’))
+library(singscore)
+library(msigdbr)
+library(ggplot2)
+library(export)
+```
+
+# singscore
+```{r}
+count<-read.csv(paste0(wd,"/count.csv"))
+names(count)<-gsub("_bx","",names(count))
+gene<-count[,1]
+count<-count[,-1]
+rownames(count)<-make.names(gene,unique=T)
+
+samples<-read.csv(paste0(wd,"/Sample_info.csv"))
+
+load(paste0(wd,"/../../../signature/3signature_1.RData"))
+load(paste0(wd,"/../../../signature/DEsigup.RData"))
+load(paste0(wd,"/../../../signature/DEsigdown.RData"))
+sig1=pr2$DEup
+sig2=pr2$DEdown
+sig1=DESigup[[12]] #>=11 freq
+sig2=DESigdown[[12]]
+sig1=DESigup[[15]] #>=14 freq
+rm(sig2)
+# gs<-msigdbr(species = "human", category = "H")
+# sig1<-unique(gs$gene_symbol[which(gs$gs_name=="HALLMARK_TNFA_SIGNALING_VIA_NFKB")])
+# rm(sig2)
+tab<-data.frame(id=samples$sample,tnfscore="")
+exp<-count
+exp[1:5,1:5]
+meta<-samples
+
+# RA feature. RA score
+feature<-read.csv(paste0(wd,"/../RAfeature.csv"),header = T)
+f2<-subset(feature,T.test.RA.HC._adj.P.Val<0.0005)
+f2$Name<-unlist(lapply(f2$Name,function(x){strsplit(x,":")[[1]][2]}))
+sig3<-unique(f2$Name[which(f2$T.test.RA.HC._t>0)]) #3325
+sig4<-unique(f2$Name[which(f2$T.test.RA.HC._t<0)]) #3127
+length(sig3) #3252
+length(sig4) #2979
+```
+
+```{r,eval=F}
+#overlap--mysig,hallmark
+sig1<-unique(gs$gene_symbol[which(gs$gs_name=="HALLMARK_TNFA_SIGNALING_VIA_NFKB")])
+length(sig1) #200
+intersect(c(pr2$DEup,pr2$DEdown),sig1)
+length(intersect(c(pr2$DEup),sig1))
+length(intersect(c(pr2$DEdown),sig1))
+```
+
+
+```{r}
+x<-exp
+rankData <- rankGenes(x)
+if(exists("sig2")==T){
+  scoredf <- simpleScore(rankData, upSet = sig1,downSet = sig2)
+scoredf
+plotRankDensity(rankData[,2,drop = FALSE], upSet = sig1, 
+                downSet = sig2, isInteractive = FALSE)
+}else{
+  scoredf <- simpleScore(rankData, upSet = sig1)
+plotRankDensity(rankData[,2,drop = FALSE], upSet = sig1,isInteractive = FALSE)
+}
+scoredf1 <- simpleScore(rankData, upSet = sig3,downSet = sig4)
+
+# Sample annotations
+plotDispersion(scoredf,annot = meta$group,isInteractive = FALSE)
+plotDispersion(scoredf,annot = meta$Timepoint,isInteractive = FALSE)
+```
+
+```{r,eval=F}
+t1=Sys.time()
+permuteResult <-
+  generateNull(
+    upSet = sig1,
+    downSet = sig2,
+    rankData = rankData,
+    #subSamples = 1:5,
+    centerScore = TRUE,
+    knownDirection = TRUE,
+    B = 1000,
+    ncores = 1,
+    seed = 1,
+    useBPPARAM = NULL
+  )
+t2=Sys.time()
+difftime(t2,t1) #17s
+pvals <- getPvals(permuteResult, scoredf)
+scoredf$p<-pvals
+if(output=="T"){write.csv(scoredf,paste0(tf,"/1_tnfscore.csv"))}
+```
+
+## Target gene vs signature
+```{r,eval=F}
+rownames(exp)[grep("TNF",rownames(exp))]
+tab<-data.frame(TNFexp=as.numeric(exp[which(rownames(exp)%in%c("TNF","TNFA","TNLG1F","TNFSF2")),]),Score=scoredf$TotalScore,Group=meta$group)
+ggplot(tab,aes(x=TNFexp,y=Score,color=group))+
+  geom_point()+
+  theme_classic()  
+```
+
+# score+group
+```{r}
+samples$tnfscore<-scoredf$TotalScore
+samples$rascore<-scoredf1$TotalScore
+samples$Timepoint<-as.factor(samples$Timepoint)
+```
+
+
+```{r}
+ggplot(samples,aes(x=Timepoint,y=tnfscore))+
+  geom_violin(aes(fill = Timepoint), trim = FALSE) + 
+  geom_boxplot(width=0.1, fill="white")+
+  #labs(title="Plot of length  by dose",x="Dose (mg)", y = "Length")+
+  theme_classic()+
+  xlim("Pre","Post")+
+  labs(x="Time point",y="TNF score")+
+  scale_fill_manual(values=c("#fff2fb","#ffa8ae"))
+if(output=="T"){
+  graph2ppt(file=paste0(ff,"/2group.pptx"),width=4,height=3)}
+
+samples$group1<-paste(samples$group,samples$Timepoint,sep="_")
+samples$group2<-paste(samples$Drug,samples$Timepoint,sep="_")
+l<-c("Responder_Pre","Responder_Post","Mod-Responder_Pre","Mod-Responder_Post","Non-Responder_Pre","Non-Responder_Post")
+samples$group1<-factor(samples$group1,levels=l)
+ggplot(samples,aes(x=group1,y=tnfscore))+
+  geom_violin(aes(fill = Timepoint), trim = FALSE) + 
+  geom_boxplot(width=0.1, fill="white")+
+  labs(title="TNF score",x="Drug response", y = "Score")+
+  theme_classic()+
+  scale_fill_manual(values=c("#fff2fb","#ffa8ae","#fff2fb","#ffa8ae","#fff2fb","#ffa8ae"))+
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1))
+
+ggplot(samples,aes(x=group2,y=tnfscore))+
+  geom_violin(aes(fill = Timepoint), trim = FALSE) + 
+  geom_boxplot(width=0.1, fill="white")+
+  labs(x="Therapy and group of patients", y = "TNF Score")+
+  theme_classic()+
+  xlim("Etanercept_Pre","Etanercept_Post","Certolizumab_Pre","Certolizumab_Post" )+
+  scale_fill_manual(values=c("#fff2fb","#ffa8ae","#fff2fb","#ffa8ae"))+
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1))
+if(output=="T"){
+  graph2ppt(file=paste0(ff,"/4gourp.pptx"),width=6,height=4)}
+
+```
+
+```{r}
+ggplot(samples,aes(x=Timepoint,y=rascore))+
+  geom_violin(aes(fill = Timepoint), trim = FALSE) + 
+  geom_boxplot(width=0.1, fill="white")+
+  #labs(title="Plot of length  by dose",x="Dose (mg)", y = "Length")+
+  theme_classic()+
+  xlim("Pre","Post")+
+  labs(x="Time point",y="RA score")+
+  scale_fill_manual(values=c("lightskyblue1","steelblue1"))
+if(output=="T"){
+  graph2ppt(file=paste0(ff,"/2group.pptx"),width=4,height=3)}
+
+ggplot(samples,aes(x=group1,y=rascore))+
+  geom_violin(aes(fill = Timepoint), trim = FALSE) + 
+  geom_boxplot(width=0.1, fill="white")+
+  labs(title="RA score",x="Drug response", y = "Score")+
+  theme_classic()+
+  scale_fill_manual(values=c("lightskyblue1","steelblue1","lightskyblue1","steelblue1","lightskyblue1","steelblue1"))+
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1))
+
+ggplot(samples,aes(x=group2,y=rascore))+
+  geom_violin(aes(fill = Timepoint), trim = FALSE) + 
+  geom_boxplot(width=0.1, fill="white")+
+  labs(x="Therapy and group of patients", y = "RA Score")+
+  theme_classic()+
+  xlim("Etanercept_Pre","Etanercept_Post","Certolizumab_Pre","Certolizumab_Post" )+
+  scale_fill_manual(values=c("lightskyblue1","steelblue1","lightskyblue1","steelblue1"))+
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1))
+if(output=="T"){
+  graph2ppt(file=paste0(ff,"/4gourp.pptx"),width=6,height=4)}
+
+```
+
+
+
+```{r,eval=F}
+statab<-data.frame(matrix(nrow=length(l),ncol=1))
+rownames(statab)<-l
+names(statab)<-"Mean score"
+for(i in 1:length(l)){
+  a<-samples$tnfscore[which(samples$group1==l[i])]
+  statab[i,1]=mean(a)
+}
+```
+
+
+## anova
+```{r}
+t1<-subset(samples,Timepoint=="Pre")
+t1$group<-as.factor(t1$group)
+m <- lm(t1$tnfscore~t1$group)
+anova(m)
+
+#t test for pre and post
+d<-seq(1,nrow(samples)-1,2)
+s1<-scoredf$TotalScore[d]
+s2<-scoredf$TotalScore[d+1]
+t.test(s1,s2)
+```
+
+## change in score
+```{r}
+d<-seq(1,nrow(samples)-1,2)
+sample2<-samples[d,]
+sample2$change<-scoredf$TotalScore[d]-scoredf$TotalScore[d+1]
+
+ggplot(sample2,aes(x=group1,y=change))+
+  geom_violin(aes(fill = Timepoint), trim = FALSE) + 
+  geom_boxplot(width=0.1, fill="white")+
+  labs(title="Change in TNF score",x="Drug response", y = "Score difference (post-pre)")+
+  theme_classic()+
+  scale_fill_brewer(palette="RdBu")+
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1))
+```
+

@@ -1,0 +1,121 @@
+---
+title: "protein rna pipeline"
+output:
+  html_document:
+    df_print: paged
+---
+
+```{r}
+#https://www.ncbi.nlm.nih.gov/pmc/articles/PMC9133752/
+
+ff<-"W:/2022Meta/Figure/protein"#figures
+tf<-"W:/2022Meta/Table/protein"#tables
+wd<-"W:/2022Meta/Data/protein/3"
+#fd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/Figure/protein"
+#wd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/Data/RNA"
+#tf<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/Table/RNA"
+# wd<-"/Users/yumi/Downloads/protein/3"
+# tf<-paste0(wd,"/Table")
+# ff<-paste0(wd,"/Figure")
+dir.create(ff,showWarnings = F)
+dir.create(tf,showWarnings = F)
+projectno<-3
+output<-"F"  #T or F
+required.packages <- c( "biomaRt", "NMF", "vsn","ggpubr","ggfortify","GSEABase")
+# BiocManager::install(required.packages, ask = F)
+sapply(c(required.packages, “magrittr”), require, character.only = T)
+```
+
+# load data
+```{r}
+COUNT <- read_tsv(“COUNT.tsv”)
+TPM <- read_tsv(“TPM.tsv”)
+
+
+PSM <- paste0("PSM_", 1:5) %>%
+
+ setNames(., paste0("TMT", 1:5)) %>%
+
+ as.list %>%
+
+ lapply(., function(x) paste0(x, ".tsv") %>% read_tsv)
+
+```
+
+# prepare for cluster
+## RNA
+```{r}
+GRCh37.87 <- useMart(biomart = "ENSEMBL_MART_ENSEMBL",
+
+  host = "dec2016.archive.ensembl.org",
+
+  dataset = "hsapiens_gene_ensembl")
+
+RNA.anno <- getBM(attributes = c("ensembl_gene_id", "hgnc_symbol", "entrezgene", "gene_biotype"), filters = "ensembl_gene_id", values = COUNT$EnsemblGeneID, mart = GRCh37.87, useCache = F) %>%
+
+ set_colnames(c("EnsemblGeneID", "HGNCSymbol", "EntrezID", "Biotype")) %>%
+
+ dplyr::mutate(EntrezID = as.character(EntrezID)) %>%
+
+ group_by(EnsemblGeneID, Biotype) %>%
+
+ dplyr::summarise(HGNCSymbol = ifelse(length(unique(HGNCSymbol)) > 1, paste(unique(HGNCSymbol), collapse = ", "), unique(HGNCSymbol)), EntrezID = ifelse(length(unique(EntrezID)) > 1, paste(unique(EntrezID), collapse = ", "), unique(EntrezID))) %>%
+
+ ungroup %>%
+
+ mutate_all(function(x) na_if(x, "NA")) %>%
+
+ mutate_all(function(x) na_if(x, ""))
+
+head(RNA.anno)
+
+COUNT <- left_join(COUNT, RNA.anno, by = "EnsemblGeneID")
+
+TPM <- left_join(TPM, RNA.anno, by = "EnsemblGeneID")
+
+COUNT %>%
+
+ dplyr::select(where(is.character), where(is.numeric)) %>%
+
+ head
+
+
+
+logTPM <- TPM %>%
+
+ filter(., Biotype == "protein_coding") %>%
+
+ column_to_rownames("EnsemblGeneID") %>%
+
+ dplyr::select(matches("S\\d{1,2}")) %>%
+
+ as.matrix %>% {
+
+ mat = .
+
+ mat %>%
+
+ is_greater_than(1) %>%
+
+ rowSums %>%
+
+ is_weakly_greater_than(ncol(mat)*0.5) %>%
+
+ mat[.,] %>% return
+
+ } %>%
+
+ add(1) %>%
+
+ log2
+
+logTPM[1:5, 1:8]
+```
+
+
+## protein
+```{r}
+
+```
+
+

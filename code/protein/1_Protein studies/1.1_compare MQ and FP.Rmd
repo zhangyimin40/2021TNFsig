@@ -1,0 +1,357 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+
+```{r}
+ff<-"W:/2022Meta/Figure/protein"#figures
+tf<-"W:/2022Meta/Table/protein"#tables
+wd<-paste0("W:/2022Meta/Data/protein")
+#fd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/Figure/protein"
+#wd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/Data/RNA"
+#tf<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/Table/RNA"
+ # wd<-"/Users/yumi/Downloads/protein/6"
+ # tf<-paste0(wd,"/Table")
+ # ff<-paste0(wd,"/Figure")
+project1<-c(3) #projects with only 1 time point
+project2<-c() #those with 2 time points
+project<-c(project1,project2)
+short<-paste("Project",c(3),sep="")
+long<-paste("Project",c(6),sep="")
+outputPPT<-"F"  #T or F
+
+library(ggplot2)
+library(export,quietly = T)
+library(UpSetR)       
+library(VennDiagram)
+#library(ComplexHeatmap) #also can use upsetplot package
+library(clusterProfiler,quietly = T)
+library(org.Hs.eg.db)
+library(dplyr)
+library(simplifyEnrichment,quietly = T)
+```
+
+#1. Load data
+```{r}
+#combine all de gene lists
+delist<-data.frame()
+  tb1<-read.csv(paste0(tf,"/1_DEgenelist3.csv"))[,-c(1,5)]
+  tb1$software<-"MQ"
+  names(tb1)[2]<-"GeneID"
+  tb2<-read.csv(paste0(tf,"/1_DEgenelist3_FragPipe.csv"))[,-c(1)]
+  tb2$software<-"FP"
+  names(tb2)[2]<-"GeneID"
+delist<-rbind(tb1,tb2)
+deup<-subset(delist, t>=0)
+dedown<-subset(delist, t<0)
+
+#list
+DElist <- list("MQ"=tb1,"FP"=tb2)
+```
+
+```{r}
+subset(delist,gene_name=="ADO")# 3-up 10-up 11-down
+plotDensities(delist$t)
+```
+
+## write up and down-regulated gene list
+```{r}
+#up and down list
+DEup<-list()
+for(i in 1:length(DElist)){
+  x<-subset(DElist[[i]],logFC>0)
+  DEup<-append(DEup,list(x[order(x$t,decreasing = T),]))
+}
+names(DEup)<-names(DElist)
+
+#down
+DEdown<-list()
+for(i in 1:length(DElist)){
+  x<-subset(DElist[[i]],logFC< 0)
+  DEdown<-append(DEdown,list(x[order(x$t,decreasing = F),]))
+}
+names(DEdown)<-names(DElist)
+```
+
+#2. Overlap of DE lists
+```{r}
+#intersect
+up<-list()
+for (i in 1:length(DEup)) {
+  up<-append(up,list(DEup[[i]]$GeneID))
+}
+names(up)<-names(DElist)
+up_inter<-Reduce(intersect,up)#4
+print(length(up_inter))
+print(delist$gene_name[match(up_inter,delist$GeneID)],quote = F)
+
+down<-list()
+for (i in 1:length(DEdown)) {
+  down<-append(down,list(DEdown[[i]]$GeneID))
+}
+names(down)<-names(DElist)
+down_inter<-Reduce(intersect,down)#0
+print(length(down_inter))
+```
+
+## Top lists
+```{r}
+gene_all<-as.data.frame(table(delist$GeneID))
+gene_up<-as.data.frame(table(deup$GeneID))
+gene_down<-as.data.frame(table(dedown$GeneID))
+n1<-max(gene_up$Freq)
+n2<-max(gene_down$Freq)
+n=1
+gene_uplist<-subset(gene_up,Freq>(n1-n))[,1]
+gene_downlist<-subset(gene_down,Freq>(n2-n))[,1]
+n3<-length(gene_uplist)
+n4<-length(gene_downlist)
+gene_uplist<-as.character(gene_uplist)
+gene_downlist<-as.character(gene_downlist)
+
+toplist<-matrix(nrow=n3+n4,ncol=length(DElist))
+row.names(toplist)<-delist$gene_name[match(c(gene_uplist,gene_downlist),delist$GeneID)]
+colnames(toplist)<-names(DElist)
+for(i in 1:n3){
+  for(j in 1:length(DElist)){
+    if(gene_uplist[i]%in%DElist[[j]]$GeneID){
+      toplist[i,j]<-DElist[[j]]$t[which(DElist[[j]]$GeneID==gene_uplist[i])]
+    }else{toplist[i,j]<-0}
+  }
+}
+for(i in 1:n4){
+  i2<-i+n3
+  for(j in 1:length(DElist)){
+    if(gene_downlist[i]%in%DElist[[j]]$GeneID){
+      toplist[i2,j]<- DElist[[j]]$t[which(DElist[[j]]$GeneID==gene_downlist[i])]
+    }else{toplist[i2,j]<-0}
+  }
+}
+```
+
+
+```{r}
+toplist2<-toplist
+toplist3<- reshape2::melt(toplist2, c("Gene", "Study"), value.name = "tStatistics")
+```
+
+
+```{r,eval=F}
+ggplot(toplist3,aes(x=Study,y=Gene,color=tStatistics,size=abs(tStatistics)))+
+  geom_point()+
+  cowplot::theme_cowplot() + 
+  theme(axis.line  = element_blank()) +
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1)) +
+  ylab('') +
+  theme(axis.ticks = element_blank()) +
+  scale_color_gradient2(low = "blue",
+      mid = "white",high ="red",midpoint = 0)
+
+if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/2.1_TopDE.pptx"),width=6,height=5)}
+```
+## venn diagram
+```{r}
+vennlist<-list(MQ.up=unique(tb1[which(tb1$t>=0),]$uniprot),
+               MQ.down=unique(tb1[which(tb1$t<0),]$uniprot),
+               FP.up=unique(tb2[which(tb2$t>=0),]$uniprot),
+               FP.down=unique(tb2[which(tb2$t<0),]$uniprot))
+vennlist[[1]]<-lapply(vennlist[[1]], function(x) x[!is.na(x)])
+vennlist[[2]]<-lapply(vennlist[[2]], function(x) x[!is.na(x)])
+vennlist[[3]]<-lapply(vennlist[[3]], function(x) x[!is.na(x)])
+vennlist[[4]]<-lapply(vennlist[[4]], function(x) x[!is.na(x)])
+
+if(outputPPT=="T"){
+  venn.diagram(x=vennlist,
+             filename = (paste0(ff,"/venn_MQvsFP.png")), 
+             height = 800, width = 800,resolution =300, imagetype="png",
+             col="transparent",fill=c("#F28E2B", "#86BcB6","#B07AA1","coral1"),alpha = 0.50,
+             #set name
+        #      cat.cex = 0.6,
+        # cat.fontface = "bold",
+        # cat.default.pos = "outer",
+        # cat.fontfamily = "sans",
+        #rotation = 1
+        )
+}
+```
+
+```{r}
+x<-intersect(vennlist[[1]],vennlist[[2]])
+sharedsig<-intersect(x,vennlist[[3]])
+unlist(sharedsig)
+
+sig1.de<-setdiff(vennlist[[1]],unlist(list(vennlist[[2]],vennlist[[3]])))
+sig2.pr<-setdiff(vennlist[[2]],unlist(list(vennlist[[1]],vennlist[[3]])))
+sig3.ado<-setdiff(vennlist[[3]],unlist(list(vennlist[[1]],vennlist[[2]])))
+write.table(unlist(sharedsig),quote=F,row.names=F,col.names=F,file=paste0(tf,"/sig0shared.txt"))
+write.table(unlist(sig1.de),quote=F,row.names=F,col.names=F,file=paste0(tf,"/sig1de.txt"))
+write.table(unlist(sig2.pr),quote=F,row.names=F,col.names=F,file=paste0(tf,"/sig2pr.txt"))
+write.table(unlist(sig3.ado),quote=F,row.names=F,col.names=F,file=paste0(tf,"/sig3ado.txt"))
+```
+
+# 3. correlation plot
+## log intensity
+```{r}
+tabmq<-read.csv(paste0(tf,"/1_log2Int3_protein_MaxQuant.csv"))
+tabfp<-read.csv(paste0(tf,"/1_log2Int3_protein_FragPipe.csv"))
+intensity<-merge(tabmq,tabfp,by=1)
+names(intensity)<-c("Protein",paste0(rep("MQ_control",4),1:4),
+                    paste0(rep("MQ_tnf",3),1:3),
+                    paste0(rep("FP_control",4),1:4),
+                    paste0(rep("FP_tnf",3),1:3))
+rownames(intensity)<-make.names(intensity[,1],unique = T)
+intensity<-intensity[,-1]
+intensityde<-subset(intensity,rownames(intensity)%in%delist$uniprot)
+group1<-as.factor(c(rep("control",4),rep("tnf",3),rep("control",4),rep("tnf",3)))
+group2<-as.factor(c(rep("MQ",7),rep("FP",7)))
+```
+
+```{r}
+library("PerformanceAnalytics")
+chart.Correlation(intensity, histogram=TRUE, pch=19)
+chart.Correlation(intensityde, histogram=TRUE, pch=19)
+```
+
+## log fold change
+```{r}
+fc1 <- read.csv(paste0(tf,"/2_DEgenelist_all3_protein_MaxQuant.csv"))
+fc2<- read.csv(paste0(tf,"/2_DEgenelist_all3_protein_FragPipe.csv"))
+logfc <- merge(fc1,fc2,by=1)
+logfc1<-data.frame(uniprot=logfc[,1],fc1=logfc$logFC.x,fc2=logfc$logFC.y)
+cor.test(logfc1[,2],logfc1[,3]) #logfc
+cor.test(logfc$P.Value.x,logfc$P.Value.y) #P
+cor.test(logfc$t.x,logfc$t.y) #t
+logfc2<-reshape2::melt(logfc1)
+
+ggplot(logfc2, aes(x=value, fill=variable)) +
+  geom_histogram( position="identity",alpha=0.6)+
+  #scale_fill_brewer(palette="Accent") + 
+  theme_classic()+theme(legend.position="top")
+
+```
+
+
+#4. Upset plot
+```{r}
+#Upset plot
+upset_list <- vennlist
+upset(fromList(upset_list),
+      nsets=100,
+      nintersects=40,
+      order.by="freq",
+      keep.order=F,
+      mb.ratio=c(0.6,0.4))
+if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/1.1_Upset_MQvsFP.pptx"),width=6,height=5)}
+```
+
+#5. Pathway Enrichment
+## GO analysis
+```{r Pathway-enrichment}
+go_all<-data.frame()
+for(i in project){
+  g<-read.csv(paste0(tf,"/3_GO",i,".csv"))
+  g<-subset(g,Ont=="BP")
+  g<-g[unique(order(g$P.Up)[1:10],order(g$P.Down)[1:10]),]
+  go_all<-rbind(go_all,g)
+}
+
+go_all$direction<-"Up"
+go_all$direction[which(go_all$P.Down<0.05)]<-"Down"
+go_all$direction[which(go_all$P.Down<0.05&go_all$P.Up<0.05)]<-"Both"
+go_all$Gene_ratio<-0
+go_all$Gene_ratio[which(go_all$P.Down<0.05)]<-go_all$Down[which(go_all$P.Down<0.05)]/go_all$N[which(go_all$P.Down<0.05)]
+go_all$Gene_ratio[which(go_all$P.Up<0.05)]<-go_all$Up[which(go_all$P.Up<0.05)]/go_all$N[which(go_all$P.Up<0.05)]
+go_all$P<-apply(go_all[,which(names(go_all)%in%c("P.Up","P.Down"))],1,min)
+go_all$Group<-paste0("S",go_all$project,go_all$Comparison)
+go_all$Group<-gsub("vst0","",go_all$Group)
+go_all$Group<-gsub("t1","",go_all$Group)
+go_all$Group<-factor(go_all$Group,levels=c("S1","S2","S3","S4","S5","S6","S1t2","S7","S8","S9","S3t2","S10","S11","S9t2"))
+go_all<-arrange(go_all,P)
+go_all$Term<-factor(go_all$Term,levels=unique(go_all$Term))
+```
+
+
+```{r Pathway-enrichment}
+ggplot(go_all,aes(x=Group,y=Term))+
+  geom_point(aes(col=P, size=Gene_ratio,shape=direction))+
+  scale_color_gradient(low="#F28E2B",high = "#BAB0AC")+
+  scale_shape_manual(values=c(6,17,1),breaks=c("Down","Up","Both"))+
+  labs(x='',y='')+
+  #scale_x_continuous(breaks=project)+
+  ggtitle("Top GO/BP terms of DEGs")+
+  theme(axis.text.x=element_text(angle = 0, hjust = 0.5, vjust = 0.5))+
+  theme_bw()+
+  theme(title = element_text(size=14,face="bold",hjust = 0.8),
+        axis.text = element_text(size = 12),legend.text = element_text(size = 15))+
+  theme(panel.grid=element_blank(),panel.border=element_blank(),
+        axis.line=element_line(size=1,colour="black"))
+if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/2.5_GO_DE.pptx"),width=10,height=8)}
+```
+
+## KEGG analysis
+```{r Pathway-enrichment-KEGG}
+kegg_all<-data.frame()
+for(i in project){
+  g<-read.csv(paste0(tf,"/3_KEGG",i,".csv"))
+  g<-g[unique(order(g$P.Up)[1:10],order(g$P.Down)[1:10]),]
+  kegg_all<-rbind(kegg_all,g)
+}
+
+kegg_all$direction<-"Up"
+which(kegg_all$P.Up<0.05&kegg_all$P.Down<0.05)
+kegg_all$direction[which(kegg_all$P.Down<0.05)]<-"Down"
+kegg_all$Gene_ratio<-0
+kegg_all$Gene_ratio[which(kegg_all$P.Down<0.05)]<-kegg_all$Down[which(kegg_all$P.Down<0.05)]/kegg_all$N[which(kegg_all$P.Down<0.05)]
+kegg_all$Gene_ratio[which(kegg_all$P.Up<0.05)]<-kegg_all$Up[which(kegg_all$P.Up<0.05)]/kegg_all$N[which(kegg_all$P.Up<0.05)]
+kegg_all$P<-kegg_all$P.Up
+kegg_all$P[which(kegg_all$direction=="Down")]<-kegg_all$P.Down[which(kegg_all$direction=="Down")]
+kegg_all$Group<-paste0("S",kegg_all$project,kegg_all$Comparison)
+kegg_all$Group<-gsub("vst0","",kegg_all$Group)
+kegg_all$Group<-gsub("t1","",kegg_all$Group)
+kegg_all$Group<-factor(kegg_all$Group,levels=c("S1","S2","S3","S4","S5","S6","S1t2","S7","S8","S9","S3t2","S10","S11","S9t2"))
+
+kegg_all<-arrange(kegg_all,P)
+kegg_all$Pathway<-factor(kegg_all$Pathway,levels=unique(kegg_all$Pathway))
+```
+
+
+```{r Pathway-enrichment-KEGG}
+ggplot(kegg_all,aes(x=Group,y=Pathway))+
+  geom_point(aes(col=P, size=Gene_ratio,shape=direction))+
+  scale_color_gradient(low="#F28E2B",high = "#BAB0AC")+
+  scale_shape_manual(values=c(6,17))+
+  labs(x='',y='')+
+  #scale_x_continuous(breaks=project)+
+  ggtitle("Top KEGG pathways of DEGs")+
+  theme(axis.text.x=element_text(angle = 0, hjust = 0.5, vjust = 0.5))+
+  theme_bw()+
+  theme(title = element_text(size=14,face="bold",hjust = 0.8),
+        axis.text = element_text(size=10))+
+  theme(panel.grid=element_blank(),panel.border=element_blank(),
+        axis.line=element_line(size=1,colour="black"))
+if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/2.5_KEGG_DE.pptx"),width=8,height=6)}
+
+```
+
+
+## cluster 
+```{r,eval=F}
+go<-list()
+for(i in project){
+  g<-read.csv(paste0(tf,"/3_GO",i,".csv"))
+  g<-subset(g,Ont=="BP")
+  g$padj_column<-apply(g[,7:8], 1, FUN = min, na.rm = TRUE)
+  names(g)[1]<-"go_id_column"
+  go[[i]]<-g
+}
+names(go)<- project
+```
+
+
+```{r, eval=F}
+n=ncol(go[[1]])
+simplifyGOFromMultipleLists(go, padj_cutoff = 0.000001,padj_column =n)
+if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/2.5_GO_DE_heatmap.pptx"),width=7.5,height=4.5)}
+```
+

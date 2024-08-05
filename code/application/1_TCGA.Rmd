@@ -1,0 +1,771 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+# library
+```{r}
+ff<-"W:/2022Meta/Figure/application/TCGA"#figures
+tf<-"W:/2022Meta/Table/application/TCGA"#tables
+wd<-paste0("W:/2022Meta/Data")
+# ff<-"/home/users/allstaff/zhang.yim/2022Meta/Figure/application/TCGA"
+# wd<-"/home/users/allstaff/zhang.yim/2022Meta/Data"
+# tf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/application/TCGA"
+# wd<-paste0(/Users/yumi/Downloads/protein/",Projectno)
+# tf<-paste0(wd,"/Table")
+# ff<-paste0(wd,"/Figure")
+dir.create(ff,showWarnings = F)
+dir.create(tf,showWarnings = F)
+output<-"T"  #T or F
+sigdisease<-c("COAD","GBM","KIRC","LGG","PAAD","SKCM")
+
+#BiocManager::install(c("SummarizedExperiment","singscore","ggplot2","survival","survminer"，‘gprofiler2’))
+#remotes::install_github("omnideconv/immunedeconv")
+library(SummarizedExperiment)
+library(singscore)
+library(plotly)
+library(ggplot2)
+library(survival)
+library(survminer)
+library(immunedeconv)
+library(pheatmap)
+library(VennDiagram)
+library(export)
+```
+
+```{r,eval=F}
+library(R.utils)
+gunzip("C:/Users/zhang.yim/Downloads/diff.merge.gz", remove=FALSE)
+```
+
+# singscore
+```{r}
+tcga<-readRDS(paste0(wd,"/TCGA/tcgaFull_se.rds"))
+```
+
+```{r}
+load(paste0(wd,"/../signature/3signature_1.RData"))
+# big signature
+sig1=pr2$DEup
+sig2=pr2$DEdown
+
+exp<-assays(tcga)[[1]]
+exp[1:5,1:5]
+meta<-colData(tcga)
+geneAnnotation <- gprofiler2::gconvert(rownames(exp), target = "HGNC")
+y<-geneAnnotation$target[match(rownames(exp),geneAnnotation$input)]
+rownames(exp)<-make.names(y,unique = T)
+rankData <- rankGenes(exp)
+```
+
+## small signature
+```{r,eval=F}
+#small sig
+sig1<-c("BIRC3","NFKB2","NFKBIA","CD83","TNFAIP3","NFKBIE")
+sig2<-c("TSC22D3","ZNF503","SCD","ID1","NR2F2")
+rm(sig2)
+
+#NFkb sig
+sig1<-c("BIRC3","NFKB2","NFKBIA","CD83","TNFAIP3","NFKBIE","IL32","RELB","NFKB1","IRF1","BCL3","NFKBIB","TNFRSF10B","NFKBIZ","CXCL10","CSF1","IKBKE","TNFRSF9","ICAM1","CCL20","TRAF3","IRAK2","JUNB","DUSP8","TNF","BIRC2")
+rm(sig2)
+
+#cell death signature
+sig1<-c("TNF","TNFRSF1A","TNFRSF1B","TNFRSF10","TNFRSF10A","TNFRSF10B","FASLG","FAS","FADD","TRADD","TRAF2","CASP8","CASP3","RIPK1","RIPK3","MLKL","NINJ1","PANX1")
+length(which(sig1%in%pr2$DEup))#6
+rm(sig2)
+```
+
+## venn plot
+```{r,eval=F}
+sigset<-list(TNFsig_up=pr2$PRup,
+             NFkBsig=sig1<-c("BIRC3","NFKB2","NFKBIA","CD83","TNFAIP3","NFKBIE","IL32","RELB","NFKB1","IRF1","BCL3","NFKBIB","TNFRSF10B","NFKBIZ","CXCL10","CSF1","IKBKE","TNFRSF9","ICAM1","CCL20","TRAF3","IRAK2","JUNB","DUSP8","TNF","BIRC2"),
+             Celldeath=c("TNF","TNFRSF1A","TNFRSF1B","TNFRSF10","TNFRSF10A","TNFRSF10B","FASLG","FAS","FADD","TRADD","TRAF2","CASP8","CASP3","RIPK1","RIPK3","MLKL","NINJ1","PANX1"))
+
+if(output=="T"){
+  venn.diagram(x=sigset,
+             #main="TNF Signatures",
+             filename = (paste0(ff,"/venn_sig.png")), 
+             height = 800, width = 800,resolution =300, imagetype="png",
+             col="transparent",fill=c("#F28E2B", "#86BcB6","#B07AA1"),alpha = 0.50,
+             #set name
+             cat.cex = 0.6,
+        cat.fontface = "bold",
+        cat.default.pos = "outer",
+        cat.pos = c(-27, 27, 135),
+        cat.dist = c(0.055, 0.055, 0.085),
+        cat.fontfamily = "sans",
+        rotation = 1)
+}
+```
+
+
+## scoring
+```{r}
+if(exists("sig2")){
+  scoredf <- simpleScore(rankData, upSet = sig1,downSet = sig2)
+scoredf
+plotRankDensity(rankData[,2,drop = FALSE], upSet = sig1, 
+                downSet = sig2, isInteractive = FALSE)
+# Sample annotations
+plotDispersion(scoredf,annot = meta$project,isInteractive = FALSE)
+}else{
+  scoredf <- simpleScore(rankData, upSet = sig1)
+  plotRankDensity(rankData[,2,drop = FALSE], upSet = sig1,isInteractive = FALSE)
+  plotDispersion(scoredf,annot = meta$project,isInteractive = FALSE)
+}
+```
+
+```{r,eval=F}
+t1=Sys.time()
+permuteResult <-
+  generateNull(
+    upSet = sig1,
+    downSet = sig2,
+    rankData = rankData,
+    #subSamples = 1:5,
+    centerScore = TRUE,
+    knownDirection = TRUE,
+    B = 1000,
+    ncores = 1,
+    seed = 1,
+    useBPPARAM = NULL
+  )
+t2=Sys.time()
+difftime(t2,t1)
+pvals <- getPvals(permuteResult, scoredf)
+pvals
+scoredf$p<-pvals
+if(output=="T"){write.csv(scoredf,paste0(tf,"/1_tnfscore_tcga.csv"))}
+```
+
+
+## Target gene vs signature
+```{r,eval=F}
+rownames(exp)[grep("TNF",rownames(exp))]
+if(length(which(rownames(exp)=="TNF|TNFA|TNLG1F|TNFSF2"))>0){
+  tab<-data.frame(TNFexp=rownames(exp)[which(rownames(exp)=="TNF|TNFA|TNLG1F|TNFSF2")],Score=scoredf$TotalScore,Cancer=meta$project)
+ggplot(tab,aes(x=TNFexp,y=Score,color=group))+
+  geom_point()+
+  theme_classic()  
+}
+```
+
+
+## superfamily
+```{r}
+sf<-c("TNF","LTA","LTB","TNFSF4","CD40LG","FASLG","CD70","TNFSF8","TNFSF9","TNFSF10","TNFSF11","TNFSF12","TNFSF13","TNFSF13B","TNFSF14","TNFSF15","TNFSF18","EDA","EDAR","TNFRSF1A","TNFRSF1B","LTBR","TNFRSF4","CD40","FAS","TNFRSF6B","CD27","TNFRSF8","TNFRSF9","TNFRSF10A","TNFRSF10B","TNFRSF10C","TNFRSF10D","TNFRSF11A","TNFRSF11B","TNFRSF12A","TNFRSF13B","TNFRSF13C","TNFRSF14","NGFR","TNFRSF17","TNFRSF18","TNFRSF19","RELT","TNFRSF21","TNFRSF25","EDA2R")
+# 18 TNFSF, 29 TNFRSF
+sf[which(sf%in%sig1)]#6
+sf[which(sf%in%sig2)]#1
+```
+# msigdb
+```{r}
+#https://cran.r-project.org/web/packages/msigdbr/vignettes/msigdbr-intro.html
+#install.packages("msigdbr")
+library(msigdbr)
+msigdbr_collections()
+msigdbr_df = msigdbr(species = "human", category = "C2")  
+msigdbr_df<-msigdbr_df[grep("BIOCARTA_EGF_PATHWAY|BIOCARTA_HER2_PATHWAY",msigdbr_df$gs_name),]
+
+# msigdbr_t2g = msigdbr_df %>% dplyr::distinct(gs_name, entrez_gene) %>% as.data.frame()
+# enricher(gene = gene_ids_vector, TERM2GENE = msigdbr_t2g, ...)
+
+# msigdbr_t2g = msigdbr_df %>% dplyr::distinct(gs_name, gene_symbol) %>% as.data.frame()
+# enricher(gene = gene_symbols_vector, TERM2GENE = msigdbr_t2g, ...)
+```
+
+
+# survival analysis
+## 3 groups
+```{r}
+#scoredf<-read.csv(paste0(tf,"/1_tnfscore_tcga.csv"))
+ratio=0.25 #0-0.5
+surtab<-read.csv(paste0(wd,"/TCGA/survival.csv"))
+a<-match(meta$patient,surtab$bcr_patient_barcode)
+meta<-cbind(meta,surtab[a,grep("OS|DSS|DFI|PFI",colnames(surtab))])
+meta1<-as.data.frame(meta)
+disease<-as.factor(unique(meta1$project))
+meta1$score<-scoredf$TotalScore
+meta1$p<-scoredf$p
+meta1[,grep("time",names(meta1))]<-apply(meta1[,grep("time",names(meta1))],2,as.numeric)
+meta1[,grep("OS$|DSS$|DFI$|PFI$",names(meta1))]<-apply(meta1[,grep("OS$|DSS$|DFI$|PFI$",names(meta1))],2,as.numeric)
+meta1$project1<-gsub("TCGA-","",meta1$project)
+tcganame<-read.csv(paste0(wd,"/TCGA/tcganame.csv"))
+meta1$TCGAname<-tcganame[match(meta1$project1,tcganame[,1]),2]
+meta1$cluster<-""
+
+for(i in disease){
+  d=which(meta1$project==i)
+  s<-meta1$score[d]
+  d1<-d[order(s)[1:round(ratio*length(s))]]
+  d2<-d[order(s)[(round(ratio*length(s))+1):round((1-ratio)*length(s))]]
+  d3<-d[order(s)[(round((1-ratio)*length(s))+1):length(s)]]
+  meta1$cluster[d1]<-"low"
+  meta1$cluster[d3]<-"high"
+  meta1$cluster[d2]<-"medium"
+}
+```
+
+
+```{r}
+#生存分析
+k=0
+for(i in disease){
+  if(output!="T"){break}
+  k=k+1
+  #print(k)
+d=which(meta1$project==i)
+  patient1<-meta1[d,]
+survi<-data.frame(Response=c('OS','PFI'),'HR'=0,'95%CI'=0,'Log-rankP'=0)
+x<-coxph(Surv(OS.time,OS)~cluster,data=patient1)
+survi[1,2]<-summary(x)$coefficients[[2]]
+survi[1,3]<-paste0(summary(x)$conf.int[[3]],'-',summary(x)$conf.int[[4]])
+survi[1,4]<-summary(x)$sctest[[3]]
+
+#OS生存曲线
+x1<-coxph(Surv(OS.time,OS)~cluster,data=patient1)
+summary(x1)
+x1<-survfit(Surv(OS.time,OS)~cluster,data=patient1)
+ggsurvplot(x1,data=patient1,title=gsub("TCGA-","",i),
+           pval = paste0('Log-rank P=',survi$Log.rankP[1]),pval.size = 4,
+           legend.title="TNF score",
+           legend.labs =c(paste0("Top",ratio*100,"%(n=",length(which(patient1$cluster=="high")),")"), paste0("Bottom",ratio*100,"%(n=",length(which(patient1$cluster=="low")),")"), paste0("Medium(n=",length(which(patient1$cluster=="medium")),")")),
+           conf.int=FALSE,
+           xlab='Days',palette=c("lightcoral","#377EB8",'darkgoldenrod1')
+           )
+
+if(output=="T"){
+  if(survi$Log.rankP[1]<0.05){
+    ggsave(paste0(ff,"/survival_OS_",strsplit(as.character(i),"-")[[1]][2],"_sig.jpeg"))}else{
+      ggsave(paste0(ff,"/survival_OS_",strsplit(as.character(i),"-")[[1]][2],".jpeg"))}}
+#"#4DAF4A"
+
+if(length(which(is.na(patient1$DFI)==F))==0){next}
+x<-coxph(Surv(PFI.time,PFI)~cluster,data=patient1)
+survi[2,2]<-summary(x)$coefficients[[2]]
+survi[2,3]<-paste0(summary(x)$conf.int[[3]],'-',summary(x)$conf.int[[4]])
+survi[2,4]<-summary(x)$sctest[[3]]
+#PFS生存曲线
+#patient1$PFI.time[which(patient1$PFI.time=='Not available')]<-NA
+patient1$PFI.time<-as.numeric(as.character(patient1$PFI.time))
+coxph(Surv(PFI.time,PFI)~cluster,data=patient1)
+summary(x1)
+x1<-coxph(Surv(PFI.time,PFI)~cluster,data=patient1)
+x1<-survfit(Surv(PFI.time,PFI)~cluster,data=patient1)
+ggsurvplot(x1,data=patient1,title=i,
+           pval = paste0('\n \n \n \n Log-rank P=',survi$Log.rankP[2]),
+           pval.size = 4,
+           legend.labs =c(paste0("Top",ratio*100,"%(n=",length(which(patient1$cluster=="high")),")"), paste0("Bottom",ratio*100,"%(n=",length(which(patient1$cluster=="low")),")"), paste0("Medium(n=",length(which(patient1$cluster=="medium")),")")),
+           conf.int=FALSE,palette=c("lightcoral","#377EB8",'darkgoldenrod1'),
+           xlab='Days',ylab='Progression-Free Survival')
+if(output=="T"){  
+  if(survi$Log.rankP[2]<0.05){
+    ggsave(paste0(ff,"/survival_PFS_",strsplit(as.character(i),"-")[[1]][2],"_sig.jpeg"))}else{
+      ggsave(paste0(ff,"/survival_PFS_",strsplit(as.character(i),"-")[[1]][2],".jpeg"))}}
+}
+```
+
+## 2 groups
+```{r}
+meta1$cluster<-""
+ratio=0.25
+for(i in disease){
+  d=which(meta1$project==i)
+  s<-meta1$score[d]
+  d1<-d[order(s)[1:round(ratio*length(s))]]
+  #d2<-d[order(s)[(round(ratio*length(s))+1):round((1-ratio)*length(s))]]
+  d3<-d[order(s)[(round((1-ratio)*length(s))+1):length(s)]]
+  meta1$cluster[d1]<-"low"
+  meta1$cluster[d3]<-"high"
+  #meta1$cluster[d2]<-"medium"
+}
+#use 0 as threshold
+# meta1$cluster[which(meta1$score<=0)]<-"low"
+# meta1$cluster[which(meta1$score>0)]<-"high"
+meta2<-meta1[meta1$cluster%in%c("high","low"),]
+```
+
+
+```{r}
+#生存分析
+k=0
+meta1$HR<-""
+HR<-c()
+P<-c()
+for(i in disease){
+  k=k+1
+  #print(k)
+d=which(meta2$project==i)
+  patient1<-meta2[d,]
+survi<-data.frame(Response=c('OS','PFI'),'HR'=0,'95%CI'=0,'Log-rankP'=0)
+if(length(unique(patient1$cluster))==1){next}
+x<-coxph(Surv(OS.time,OS)~cluster,data=patient1)
+survi[1,2]<-summary(x)$coefficients[[2]]
+survi[1,3]<-paste0(summary(x)$conf.int[[3]],'-',summary(x)$conf.int[[4]])
+survi[1,4]<-summary(x)$sctest[[3]]
+
+#OS生存曲线
+x1<-coxph(Surv(OS.time,OS)~cluster,data=patient1)
+summary(x1)
+x1<-survfit(Surv(OS.time,OS)~cluster,data=patient1)
+meta1$HR[which(meta1$project==i)]<-survi$HR[1]
+HR<-append(HR,survi$HR[1])
+names(HR)[length(HR)]<-i
+P<-append(P,survi[1,4])
+
+if(output=="T"){
+  g<-ggsurvplot(x1,data=patient1,title=paste0(gsub("TCGA-","",i),"-",tcganame[grep(gsub("TCGA-","",i),tcganame[,1]),2]),
+           pval = paste0('Log-rank P=',format(survi$Log.rankP[1],digits=2)),pval.size = 4,
+           legend.title="TNF score",
+           legend.labs =c(paste0("Top",ratio*100,"%(n=",length(which(patient1$cluster=="high")),")"), paste0("Bottom",ratio*100,"%(n=",length(which(patient1$cluster=="low")),")")),
+           conf.int=FALSE,
+           xlab='Days',palette=c("lightcoral","#377EB8")
+           )
+  if(survi$Log.rankP[1]<0.05){
+    print(g)
+    ggsave(paste0(ff,"/survival_OS_",strsplit(as.character(i),"-")[[1]][2],"_sig.jpeg"),width = 6, height = 6)
+    graph2ppt(file=paste0(ff,"/survival_OS_",strsplit(as.character(i),"-")[[1]][2],"_sig.pptx"),width=4,height=4)
+    }else{
+      next
+      print(g)
+      ggsave(paste0(ff,"/survival_OS_",strsplit(as.character(i),"-")[[1]][2],".jpeg"),width = 6, height = 6)}}
+#"#4DAF4A"
+
+next
+if(length(which(is.na(patient1$DFI)==F))==0){next}
+x<-coxph(Surv(PFI.time,PFI)~cluster,data=patient1)
+survi[2,2]<-summary(x)$coefficients[[2]]
+survi[2,3]<-paste0(summary(x)$conf.int[[3]],'-',summary(x)$conf.int[[4]])
+survi[2,4]<-summary(x)$sctest[[3]]
+#PFS生存曲线
+#patient1$PFI.time[which(patient1$PFI.time=='Not available')]<-NA
+patient1$PFI.time<-as.numeric(as.character(patient1$PFI.time))
+coxph(Surv(PFI.time,PFI)~cluster,data=patient1)
+summary(x1)
+x1<-coxph(Surv(PFI.time,PFI)~cluster,data=patient1)
+x1<-survfit(Surv(PFI.time,PFI)~cluster,data=patient1)
+if(output=="T"){  
+  ggsurvplot(x1,data=patient1,title=i,
+           pval = paste0('\n \n \n \n Log-rank P=',survi$Log.rankP[2]),
+           pval.size = 4,
+           legend.labs =c(paste0("Top",ratio*100,"%(n=",length(which(patient1$cluster=="high")),")"), paste0("Bottom",ratio*100,"%(n=",length(which(patient1$cluster=="low")),")")),
+           conf.int=FALSE,palette=c("lightcoral","#377EB8"),
+           xlab='Days',ylab='Progression-Free Survival')
+  if(survi$Log.rankP[2]<0.05){
+    ggsave(paste0(ff,"/survival_PFS_",strsplit(as.character(i),"-")[[1]][2],"_sig.jpeg"))}else{
+      ggsave(paste0(ff,"/survival_PFS_",strsplit(as.character(i),"-")[[1]][2],".jpeg"))}}
+}
+meta1$group<-""
+meta1$group[which(meta1$HR<1)]<-"TNFharmful"
+meta1$group[which(meta1$HR>1)]<-"TNFprotective"
+```
+
+## HR
+```{r}
+library(ggrepel)
+meta1$HR<-as.numeric(meta1$HR)
+meta3<-data.frame(HR=HR,group="",project1=gsub("TCGA-","",names(HR)), "logP"=-log10(P))
+meta3<-subset(meta3,project1!="TGCT")
+meta3$group<-meta1$group[match(meta3$project1,meta1$project1)]
+sigdisease<-disease[which(P<0.05)]
+sigdisease<-gsub("TCGA-","",sigdisease)
+sigdisease<-sigdisease[which(sigdisease!="ACC")]
+
+ggplot(meta3,aes(x=group,y=HR,color=group,label=project1))+
+  geom_point()+
+  geom_text_repel(max.overlaps = 100,
+     force        = 0.5,
+    nudge_x      = 0.4,
+    direction    = "y",
+    hjust        = 0.5,
+    segment.size = 0.2
+  ) +
+  scale_y_continuous(limits=c(min(meta3$HR),max(meta3$HR)),breaks=round(seq(min(meta3$HR),max(meta3$HR))))+
+  labs(x="DIsease Group",y="Hazard ratio of TNF score",color="Group")+
+  theme_bw()+
+  theme(legend.position = "none")
+#if(output=="T"){graph2ppt(file=paste0(ff,"/HR.pptx"),width=3.5,height=6)}
+
+ggplot(meta3,aes(x=HR,y=logP,color=group,label=project1))+
+  geom_point()+
+  geom_hline(yintercept= -log10(0.05), linetype="dashed", color = "red")+
+  geom_text_repel(max.overlaps = 100,size=2.5,
+     force        = 0.5,
+     nudge_x      = 0.1,
+     direction    = "y",
+    # hjust        = 0.5,
+    # segment.size = 0.2
+  ) +
+  scale_x_continuous(limits=c(min(meta3$HR),max(meta3$HR)+0.1),breaks=round(seq(min(meta3$HR),max(meta3$HR))))+
+  labs(x="Hazard ratio of TNF score",y="-log10P",color="Group")+
+  theme_bw()
+if(output=="T"){graph2ppt(file=paste0(ff,"/HR_P.pptx"),width=5.5,height=5)}
+```
+
+
+library(R.utils)
+untar("C:/Users/zhang.yim/Downloads/clinical.cases_selection.2023-11-16.tar",list=TRUE)
+
+# TIL score
+## all patients
+```{r,eval=F}
+data<-exp
+til<-immunedeconv::deconvolute(data, "quantiseq") #fast
+til1<-immunedeconv::deconvolute(data, "estimate") #slow
+til2<-immunedeconv::deconvolute(data, "mcp_counter") #fast
+til3<-immunedeconv::deconvolute(data, "xcell") #very slow
+til4<-immunedeconv::deconvolute(data, "epic") #very slow
+til5<-immunedeconv::deconvolute(data, "abis")#fast
+# set_cibersort_binary(paste0(wd,"/../code/CIBERSORT.R"))
+# set_cibersort_mat(paste0(wd,"/../code/LM22.txt"))
+# til6<-immunedeconv::deconvolute(data, "cibersort")#fast
+#install.packages('e1071')
+library(tibble)
+library(parallel)
+library(e1071)
+#write.table(data,paste0(wd,"/data.txt"))
+source(paste0(wd,"/../code/CIBERSORT.R"))
+result<-CIBERSORT(paste0(wd,"/../code/LM22.txt"),paste0(wd,"/data.txt"),absolute = F,perm=100)
+til6<-result
+x<-as.data.frame(t(til6))
+x<-cbind(data.frame(cell=rownames(x)),x)
+til6<-x
+if(output=="T"){save(til,til1,til2,til3,til4,til5,til6,file=paste0(tf,"/til_result.RData"))}
+```
+
+## load TIL list
+```{r}
+load(file=paste0(tf,"/til_result.RData"))
+til_list<-list("quantiseq"=as.data.frame(til),
+               "estimate"=as.data.frame(til1),
+               "mcp_counter"=as.data.frame(til2),
+               "xcell"=as.data.frame(til3),
+               "epic"=as.data.frame(til4),
+               "abis"=as.data.frame(til5),
+               "cibersort"=as.data.frame(til6))
+s<-paste("TCGA-",sigdisease,sep="")
+meta1$HR<-as.numeric(meta1$HR)
+meta1$diseasetype<-"Solid"
+meta1$diseasetype[grep("LAML|LCML|DLBC",meta1$project)]<-"Blood"
+meta1$diseasetype<-as.factor(meta1$diseasetype)
+purity<-as.data.frame(til1)
+#"darkorchid"
+```
+
+## print everything
+```{r}
+for(i in 1:length(til_list)){
+  if(output!="T"){break}
+  name<-names(til_list)[[i]]
+  tab<-til_list[[i]]
+  dir.create(paste0(ff,"/til/",name),showWarnings = F)
+  for(j in 1:nrow(tab)){
+    d<-tab[j,1]
+    d<-gsub(" ","_",d)
+    a<-meta1
+    a$score2<-unlist(tab[j,2:ncol(tab)])
+  ggplot(a,aes(x=score,y=score2,color=project))+
+  geom_point(alpha=0.5)+
+  labs(y=paste(name,d,sep="_"),x="TNF score")+
+  theme_classic()
+  #ggplotly(g)
+    if(output=="T"){ggsave(paste0(ff,"/til/",name,"/",d,".jpeg"), width = 8, height = 6)}
+  ggplot(a,aes(x=score,y=score2,color=HR))+
+  geom_point(alpha=0.5)+
+  scale_colour_gradient(low="gold", high="darkorchid")+
+  labs(y=paste(name,d,sep="_"),x="TNF score")+
+  theme_classic()
+if(output=="T"){ggsave(paste0(ff,"/til/",name,"/",d,"_HR.jpeg"), width = 8, height = 6)}
+  ggplot(a,aes(x=score,y=score2,color=group))+
+  geom_point(alpha=0.5)+
+  scale_colour_manual(values=c("coral", "palegreen"))+
+  labs(y=paste(name,d,sep="_"),x="TNF score")+
+  theme_classic()
+if(output=="T"){ggsave(paste0(ff,"/til/",name,"/",d,"_group.jpeg"), width = 8, height = 6)}
+    ggplot(a,aes(x=score,y=score2,color=diseasetype))+
+  geom_point(alpha=0.4)+
+  scale_colour_manual(values=c("coral", "grey90"))+
+  labs(y=paste(name,d,sep="_"),x="TNF score")+
+  theme_classic()
+if(output=="T"){ggsave(paste0(ff,"/til/",name,"/",d,"_type.jpeg"), width = 8, height = 6)}
+    
+a1<-subset(a,project%in%c(paste("TCGA",sigdisease,sep="-")))
+ggplot(a1,aes(x=score,y=score2,color=project))+
+  geom_point(alpha=0.5)+
+  labs(y=paste(name,d,sep="_"),x="TNF score")+
+  theme_classic()
+if(output=="T"){ggsave(paste0(ff,"/til/",name,"/",d,"_sub.jpeg"), width = 8, height = 6)}
+ggplot(a1,aes(x=score,y=score2,color=HR))+
+  geom_point(alpha=0.5)+
+  scale_colour_gradient(low="gold", high="darkorchid")+
+  labs(y=paste(name,d,sep="_"),x="TNF score")+
+  theme_classic()
+if(output=="T"){ggsave(paste0(ff,"/til/",name,"/",d,"_HRsub.jpeg"), width = 8, height = 6)}
+  }
+}
+```
+
+## print something
+```{r,eval=F}
+i=2
+name<-names(til_list)[[i]]
+  tab<-til_list[[i]]
+  dir.create(paste0(ff,"/til/",name),showWarnings = F)
+  for(j in c(2,4)){
+    d<-tab[j,1]
+d<-gsub(" ","_",d)
+ a<-meta1
+    a$score2<-unlist(tab[j,2:ncol(tab)])
+a1<-subset(a,project%in%c(paste("TCGA",sigdisease,sep="-")))
+if(output=="T"){
+  g<-ggplot(a1,aes(x=score,y=score2,color=project1))+
+  geom_point(alpha=0.5)+
+  labs(y=paste(name,d,sep="_"),x="TNF score",color="TCGA project")+
+  theme_bw()
+  print(g)
+  graph2ppt(file=paste0(ff,"/til/",name,"_",d,"_sub.pptx"),width=6,height=5)
+  }
+  }
+  
+i=7 #cibersort
+name<-names(til_list)[[i]]
+  tab<-til_list[[i]]
+  dir.create(paste0(ff,"/til/",name),showWarnings = F)
+j=13
+    d<-tab[j,1]
+d<-gsub(" ","_",d)
+ a<-meta1
+    a$score2<-unlist(tab[j,2:ncol(tab)])
+    a1<-subset(a,project%in%c(paste("TCGA",sigdisease,sep="-")))
+ggplot(a1,aes(x=score,y=score2,color=HR))+
+  geom_point(alpha=0.5)+
+  labs(y=paste(name,d,sep="_"),x="TNF score",color="HR")+
+  scale_colour_gradient(low="gold", high="darkorchid")+
+  theme_classic()
+ggsave(paste0(ff,"/til/cibersort_monocye_HRsub.pdf"),width=4,height=4)
+  #graph2ppt(file=paste0(ff,"/til/cibersort_monocye_HRsub.pptx"),width=6,height=5)
+```
+
+
+# Cell death signature
+```{r}
+#compare cdd and nfkb signature
+sig_nfkb<-c("BIRC3","NFKB2","NFKBIA","CD83","TNFAIP3","NFKBIE","IL32","RELB","NFKB1","IRF1","BCL3","NFKBIB","TNFRSF10B","NFKBIZ","CXCL10","CSF1","IKBKE","TNFRSF9","ICAM1","CCL20","TRAF3","IRAK2","JUNB","DUSP8","TNF","BIRC2")
+sig_cd<-c("TNF","TNFRSF1A","TNFRSF1B","TNFRSF10","TNFRSF10A","TNFRSF10B","FASLG","FAS","FADD","TRADD","TRAF2","CASP8","CASP3","RIPK1","RIPK3","MLKL","NINJ1","PANX1")
+sig_nfkb<-c("BIRC3","NFKB2","NFKBIA","CD83","TNFAIP3","NFKBIE","IL32","RELB","NFKB1","IRF1","BCL3","NFKBIB","NFKBIZ","CXCL10","CSF1","IKBKE","TNFRSF9","ICAM1","CCL20","TRAF3","IRAK2","JUNB","DUSP8","BIRC2")
+sig_cd<-c("TNFRSF1A","TNFRSF1B","TNFRSF10","TNFRSF10A","FASLG","FAS","FADD","TRADD","TRAF2","CASP8","CASP3","RIPK1","RIPK3","MLKL","NINJ1","PANX1")
+sig_bcl<-c("ATM","ATR","B99","CASP3","CASP8","CASP9","Bax","Bid","CCNB1","CCNB2","CCNB3","CCND1","CCND2","CCND3","CCNE1","CCNE2","CCNG1","CCNG2","CDC24","CDK4","CDK6","CHK1","CHK2","DR5","GADD45","GADD45A","GADD45B","MDM2","MDMX","PMAIP1","PIDD","PERP","PIGs","PTEN","PUMA","SESN1","SESN2","SESN3","TSC2","TSP1")
+intersect(sig_nfkb,sig_cd)
+scoredf2 <- simpleScore(rankData, upSet = sig_nfkb)
+scoredf3<- simpleScore(rankData, upSet = sig_cd)
+scoredf4<- simpleScore(rankData, upSet = sig_bcl)
+meta1$cdd<-scoredf3$TotalScore
+meta1$nfkb<-scoredf2$TotalScore
+meta1$bcl<-scoredf4$TotalScore
+ggplot(meta1,aes(x=cdd,y=nfkb,color=project))+
+  geom_point()+
+  labs(y=paste("NFKB","score"),x="Cell death score")+
+  theme_classic()
+x<-subset(meta1,project%in%c(paste("TCGA",sigdisease,sep="-")))
+ggplot(x,aes(x=cdd,y=nfkb,color=project))+
+  geom_point()+
+  labs(y=paste("NFKB","score"),x="Cell death score")+
+  theme_classic()
+ggplot(x,aes(x=cdd,y=bcl,color=project))+
+  geom_point()+
+  labs(y=paste("BCL2","score"),x="Cell death score")+
+  theme_classic()
+ggplot(x,aes(x=bcl,y=nfkb,color=project))+
+  geom_point()+
+  labs(y=paste("NFKB","score"),x="BCL2 score")+
+  theme_classic()
+```
+
+
+```{r}
+#compare to TNF signature
+for(i in 1:2){
+  if(i==1){
+    name="NFkB"
+sig1<-sig_nfkb
+  }else{
+    name="Cell death"
+  sig1<-sig_cdd
+  }
+  intersect(sig1,pr2$DEup) #4
+intersect(sig1,pr2$DEdown)
+scoredf1 <- simpleScore(rankData, upSet = sig1)
+plotRankDensity(rankData[,2,drop = FALSE], upSet = sig1, isInteractive = FALSE)
+plotDispersion(scoredf1,annot = meta$project,isInteractive = FALSE)
+meta1$score2<-scoredf1$TotalScore
+g<-ggplot(meta1,aes(x=score,y=score2,color=project))+
+  geom_point()+
+  labs(y=paste(name,"score"),x="TNF score")+
+  theme_classic()
+print(g)
+
+x<-subset(meta1,project%in%c(paste("TCGA",sigdisease,sep="-")))
+g<-ggplot(x,aes(x=score,y=score2,color=project))+
+  geom_point()+
+  labs(y=paste(name,"score"),x="TNF score")+
+  theme_classic()
+print(g)
+cor.test(meta1$score,meta1$cdd)
+}
+```
+
+## heatmap
+```{r}
+m<-as.matrix(exp[which(rownames(exp)%in%c(sig_nfkb,sig_cd)),])
+m1<-m[,which(meta1$project=="TCGA-LGG")]
+m1<-log2(m1)
+
+pheatmap(m1,scale="row",show_colnames = F,main="LGG",color=colorRampPalette(c("steelblue", "white", "lightcoral"))(50))
+```
+
+
+## cor table
+```{r}
+cortab<-as.data.frame(matrix(data="",nrow=length(unique(meta1$project)),ncol=1))
+rownames(cortab)<-unique(meta1$project)
+for(i in 1:length(til_list)){
+  tab<-til_list[[i]]
+  name<-names(til_list)[i]
+  
+  for(j in 1:nrow(tab)){
+    n2<-tab[j,1]
+    n2<-gsub(" ","_",n2)
+    c<-c()
+    p<-c()
+    
+    for(k in 1:nrow(cortab)){
+      d<-rownames(cortab)[k]
+      d1<-which(meta1$project==d)
+      c1=meta1$score[d1]
+      c2=as.numeric(tab[j,d1+1])
+      c<-append(c,cor.test(c1,c2)$estimate)
+      p<-append(p,cor.test(c1,c2)$p.value)
+    }
+    a<-paste(name,n2,"c",sep="_")
+    b<-paste(name,n2,"p",sep="_")
+    tab2<-data.frame(a=c,b=p)
+    names(tab2)<-c(a,b)
+    cortab<-cbind(cortab,tab2)
+  }
+}
+cortab<-cortab[,-1]
+cortab1<-t(cortab[,seq(1,ncol(cortab)-1,2)])
+cortab2<-t(cortab[,seq(2,ncol(cortab),2)])
+if(output=="T"){
+  write.csv(cortab1,paste0(tf,"/1_cor_til_tnf_c.csv"))
+  write.csv(cortab2,paste0(tf,"/1_cor_til_tnf_p.csv"))
+  }
+```
+
+
+```{r}
+d<-rownames(cortab1)
+d<-gsub("_c","",d)
+a<-unlist(regmatches(d, regexpr("_", d), invert = TRUE))
+d1<-a[seq(1,length(a)-1,2)]
+d2<-a[seq(2,length(a),2)]
+ann_row<-data.frame(software=d1,celltype=d2)
+rownames(ann_row)<-rownames(cortab1)
+  
+pheatmap(cortab1,
+  #annotation_col=ann_col,
+  annotation_row=ann_row,
+  show_rownames=F,
+  scale='row',
+  border_color=NA,
+  color=colorRampPalette(c("steelblue", "white", "lightcoral"))(50),
+  #color=colorRampPalette(palette.colors(n=3, palette = "Tableau 10"))(50),
+  #cellwidth = 2.5, cellheight = 2.5,
+  main="Correlation TNF&TIL score"
+  )
+
+```
+
+
+## Compare cell types
+```{r}
+cortab1<-read.csv(paste0(tf,"/1_cor_til_tnf_c.csv"))
+cortab11<-cortab1[,-1]
+rownames(cortab11)<-cortab1[,1]
+n<-rownames(cortab11)
+nameset<-list("Macrophage"=n[grep("Macrophage.?_",n)],
+              "CD4_Tcell"=n[grep("CD4",n)],
+              "CD8_Tcell"=n[grep("CD8",n)],
+              "Bcell"=n[grep("_B",n)],
+              "NK"=n[grep("NK",n)],
+              "Monocyte"=n[grep("_Monocyte",n)],
+              "DC"=n[grep("[D|d]endritic",n)],
+              "Mast"=n[grep("Mast",n)],
+              "Neutrophil"=n[grep("Neutrophil",n)],
+              "Treg"=n[grep("Treg",n)],
+              "Fibroblast"=n[grep("ibroblast",n)],
+              "Endothelial"=n[grep("ndothelial",n)],
+              "Eosinophil"=n[grep("osinophil",n)])
+cor1<-reshape::melt(cortab1)
+names(cor1)<-c("cell","disease","value")
+cor1$celltype<-"Other"
+for(i in 1:length(nameset)){
+  cor1$celltype[which(cor1$cell%in%nameset[[i]])]<-names(nameset)[i]
+}
+cor1$diseasetype<-"Solid"
+cor1$diseasetype[grep("LAML|LCML|DLBC",cor1$disease)]<-"Blood"
+
+ggplot(data=subset(cor1,diseasetype=="Solid"),aes(x=celltype,y=value,fill=celltype))+
+  geom_boxplot()+
+  labs(y="Correlation with TNF score")+
+  theme_classic()+
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1))
+
+ggplot(data=subset(cor1,diseasetype=="Blood"),aes(x=celltype,y=value,fill=celltype))+
+  geom_boxplot()+
+  labs(y="Correlation with TNF score")+
+  #scale_fill_brewer(palette="RdBu")+
+  theme_classic()+
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1))
+
+if(output=="T"){
+  g<-ggplot(data=cor1,aes(x=celltype,y=value,fill=diseasetype))+
+  geom_boxplot()+
+  labs(y="Correlation with TNF score",fill="Cancer type",x="Cell type enrichment score")+
+  scale_fill_manual(values=c("lightcoral","cornflowerblue"))+
+  theme_classic()+
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1))
+  print(g)
+  graph2ppt(file=paste0(ff,"/tilscore.pptx"),width=6,height=3.5)}
+```
+
+
+```{r}
+# difference in blood and solid cancers
+di<-unique(cor1$celltype)
+co<-c()
+for(i in di){
+  a<-subset(cor1,celltype==i)
+  s<-a$value[which(a$diseasetype=="Solid")]
+  s1<-a$value[which(a$diseasetype=="Blood")]
+  print(paste(i,t.test(s,s1)$p.value,sep=" "))
+  co<-append(co,t.test(s,s1)$p.value)
+}
+names(co)<-di
+co
+```
+
+## FADD in HNSC
+```{r}
+rownames(exp)[grep("FADD",rownames(exp))]
+a<-subset(meta1,project=="TCGA-HNSC")
+a$FADD<-exp[grep("FADD",rownames(exp)),which(meta1$project=="TCGA-HNSC")]
+a$FADD<-log(a$FADD)
+
+ggplot(a)+
+  geom_point(aes(x=score,y=FADD,color="#5ab4ac"))+
+  geom_point(aes(x=cdd,y=FADD,color="#d8b365"))+
+  labs(y="FADD log expression",x="Score")+
+  scale_color_discrete(name = "Score", labels = c("Cell death","TNF"))+
+  theme_classic()
+```
+

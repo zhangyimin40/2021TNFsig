@@ -1,0 +1,178 @@
+---
+title: "2_convert gene symbol"
+output: html_notebook
+---
+
+```{r}
+ff<-"W:/2022Meta/Figure/RNA"#figures
+tf<-"W:/2022Meta/signature"#tables
+wd<-"W:/2022Meta/Data/RNA"
+#tf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/RNA"#tables
+#wd<-"/home/users/allstaff/zhang.yim/2022Meta/Data/RNA/"
+outputPPT<-"T"  #T or F
+project1<-c(2,4,5,6,7,8,10,11) #projects with only 1 time point
+project2<-c(1,3,9) #those with 2 time points
+project<-c(project1,project2)
+short<-paste("Project",c("1-t1",2,"3-t1",4,5,6,"1-t2",7),sep="")
+long<-paste("Project",c(8,"9-t1","3-t2",10,11,"9-t2"),sep="")
+cutoff<-0.01
+
+library(ggplot2,quietly = T)
+library(export,quietly = T)
+library(clusterProfiler,quietly = T)
+library(org.Hs.eg.db,quietly = T)
+```
+#mgi-id to mouse entrez id
+#https://www.informatics.jax.org/batch/summary
+#https://gist.github.com/FloWuenne/f8fc922477df04c1642e9d8945c48d47
+
+#1 Load data
+```{r,eval=F}
+mgi<-read.csv(paste0(wd,"/mouse/MGI_mouseTohuman.csv"),header =T)
+names(mgi)[1]<-"key"
+de_mouse<-read.csv(paste0(wd,"/mouse/mouseADO_degene.csv"),header =T)#370
+#mgimatch<-read.csv(paste0(wd,"/mouse/MGImatch.csv"),header =T)#370
+load(paste0("W:/2022Meta/signature/3signature.RData"))
+load(paste0("W:/2022Meta/signature/proSignature.RData"))
+load(paste0("W:/2022Meta/signature/threesig.RData"))
+delist<-data.frame()
+for(x in project){
+  y<-read.csv(paste0(tf,"/2_DEgenelist_all",x,".csv"))
+  y$project<-x
+  delist<-rbind(delist,y)
+}
+```
+
+```{r,eval=F}
+load(file=paste0(tf,"/3signature.RData"))
+x<-list(a=c(pr$PRup,pr$PRdown),pr$ADO,pr$DEG)
+Reduce(intersect,x)
+       
+threesig<-list(DEG=c("TNFAIP3", "NFKBIA", "NFKB2", "BIRC3", "NFKBIE"," CD83"),
+           overlap=Reduce(intersect,x),
+           rnaProtein=c("SELE", "ICAM1","TRAF1", "VCAM1", "SERPINB2", "TNFAIP2", "SOD2", "LAMC2", "JAG1", "LGALS9", "SQSTM1","DNAJA1"))
+if(outputPPT=="T"){save(threesig,file=paste0(tf,"/threesig.RData"))}
+```
+
+
+## function 1
+```{r}
+convertHumanGeneList <- function(x){
+ 
+require("biomaRt")
+human = useMart("ensembl", dataset = "hsapiens_gene_ensembl", verbose = F, host = "dec2021.archive.ensembl.org")
+mouse = useMart("ensembl", dataset = "mmusculus_gene_ensembl", verbose = F, host = "dec2021.archive.ensembl.org")
+ 
+genesV2 = getLDS(attributes = c("hgnc_symbol"), filters = "hgnc_symbol", values = x , mart = human, attributesL = c("mgi_symbol"), martL = mouse, uniqueRows=T)
+ 
+humanx <- unique(genesV2[, 2])
+
+no_mouse_genes <- length(x)
+no_human_genes <- length(humanx)
+
+if(no_human_genes != no_mouse_genes){
+ print("Some genes could not be translated!")
+ genes_not_trans <- setdiff(x,genesV2$HGNC.symbol)
+ print("These genes could not be translated:")
+ print(genes_not_trans)
+ print(paste("A total number of ",length(genes_not_trans),"genes could not be translated!"),sep=" ")
+}else{
+print("All genes were translated successfully!")
+}
+# Print all gene names that could not be translated and the number of genes that were not translated
+return(humanx)
+}
+```
+
+## function 2
+```{r}
+convertMousetohuman <- function(x){
+
+require("biomaRt")
+human = useEnsembl(biomart = "genes", dataset = "hsapiens_gene_ensembl")
+mouse = useEnsembl(biomart = "genes", dataset = "mmusculus_gene_ensembl")
+
+genesV2 = getLDS(attributes = c("mgi_symbol"), filters = "mgi_symbol", values = x , mart = mouse, attributesL = c("hgnc_symbol"), martL = human, uniqueRows=T)
+
+humanx <- unique(genesV2[, 2])
+
+mouse_genes_number <- length(x)
+human_genes_number <- length(humanx)
+
+if(mouse_genes_number != human_genes_number){
+genes_not_trans <- setdiff(x, genesV2$MGI.symbol)
+print("These genes could not be translated:")
+print(genes_not_trans)
+print(paste("A total number of ",length(genes_not_trans),"genes could not be translated!"),sep=" ")
+}else{
+print("All genes were translated successfully!")
+}
+
+return(humanx)
+}
+```
+
+## function 3
+```{r}
+library(dplyr)
+mouse_human_genes = read.csv("http://www.informatics.jax.org/downloads/reports/HOM_MouseHumanSequence.rpt",sep="\t")
+
+convert_mouse_to_human <- function(gene_list){
+
+  output = c()
+
+  for(gene in gene_list){
+    class_key = (mouse_human_genes %>% filter(Symbol == gene & Common.Organism.Name=="mouse, laboratory"))[['DB.Class.Key']]
+    if(!identical(class_key, integer(0)) ){
+      human_genes = (mouse_human_genes %>% filter(DB.Class.Key == class_key & Common.Organism.Name=="human"))[,"Symbol"]
+      for(human_gene in human_genes){
+        output = append(output,human_gene)
+      }
+    }
+  }
+
+  return (output)
+}
+```
+
+
+#2 find homologous
+```{r}
+#convert_mouse_to_human(de_mouse$gene_name)
+pr_mouse<-list()
+for(i in 1:4){
+  if(names(pr)[i]=="ADO"){pr_mouse[[i]]<-de_mouse$gene_name}
+  pr_mouse[[i]]<-convertHumanGeneList(pr[[i]])
+}
+names(pr_mouse)<-names(pr)
+if(outputPPT=="T"){save(pr_mouse,file=paste0(tf,"/3sig_pr_mouse.RData"))}
+```
+
+```{r}
+proSignature_mouse<-list()
+for(i in 1:length(proSignature)){
+  proSignature_mouse[[i]]<-convertHumanGeneList(proSignature[[i]])
+}
+names(proSignature_mouse)<-names(proSignature)
+if(outputPPT=="T"){save(proSignature_mouse,file=paste0(tf,"/proSignature_mouse.RData"))}
+```
+
+```{r}
+threesig_mouse<-list()
+for(i in 1:length(threesig)){
+  threesig_mouse[[i]]<-convertHumanGeneList(threesig[[i]])
+}
+names(pr_mouse)<-names(pr)
+if(outputPPT=="T"){save(threesig_mouse,file=paste0(tf,"/threesig_mouse.RData"))}
+```
+
+## Upset pot
+```{r,eval=F}
+upset(fromList(pr_genelist),
+      nsets=100,
+      nintersects=40,
+      order.by="freq",
+      keep.order=F,
+      mb.ratio=c(0.6,0.4))
+if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/4.2_Upset_Ado.pptx"),width=5,height=4)}
+```

@@ -1,0 +1,100 @@
+---
+title: "CCLE Processing"
+output: html_notebook
+---
+
+```{r}
+library(tidyverse)
+proteins = read_tsv("../../CCLE_MQ/txt/proteinGroups.txt")
+info = read_csv("sample_info.csv") %>% 
+  select(code=`CCLE Code`, plex=`Protein 10-Plex ID`, label_no=`Protein TMT Label`) %>% 
+  group_by(plex) %>% mutate(plex=paste0("Plex", plex), label_no=as.character(1:n()))
+```
+
+```{r}
+protf <- proteins %>% 
+  filter(is.na(`Potential contaminant`), is.na(Reverse != "+")) %>% 
+  select(`Protein IDs`, matches("^Reporter intensity \\d")) %>% 
+  pivot_longer(-`Protein IDs`) %>%
+  mutate(name=factor(sub("Reporter intensity ", "", name))) %>% 
+  separate(name, c("label_no", "plex"), sep=" ")
+```
+
+```{r}
+protnorm <- protf %>% 
+  group_by(label_no, plex) %>% 
+  mutate(tic_value=value/sum(value, na.rm = T)) %>% # Normalize by total intensity
+  ungroup() %>% group_by(plex, `Protein IDs`) %>% 
+  mutate(
+    ratio=tic_value/tic_value[label_no == 10], # Normalize each protein by bridge
+    log2_ratio=log2(ratio), # log2 ratio
+    mean_centered = log2_ratio - mean(log2_ratio, na.rm = T) # mean-centered log2 ratio
+  )
+```
+
+```{r}
+protnorm %>% filter(`Protein IDs` == "sp|P27986|P85A_HUMAN", label_no!= 10) %>% 
+  ggplot(aes(1:nrow(.), log2_ratio)) + 
+  geom_point(aes(color=fct_inorder(plex))) + geom_smooth(color="black")
+
+protnorm %>% filter(`Protein IDs` == "sp|P27986|P85A_HUMAN", label_no!= 10) %>% 
+  ggplot(aes(1:nrow(.), mean_centered)) +
+  geom_point(aes(color=plex)) + geom_smooth(color="black")
+```
+
+```{r}
+prot_full = protnorm %>% left_join(info) %>% mutate(sample=paste(code, plex, sep="_"))
+```
+## Testing whether against normalized data provided with the publication
+
+```{r}
+protein_pub = read_csv("protein_quant_current_normalized.csv")
+protein_pub_long = protein_pub %>% select(Protein_Id, matches("_TenPx")) %>% 
+  pivot_longer(-Protein_Id, names_to = "sample", values_to = "value_norm") %>% 
+  mutate(
+    plex=paste0("Plex", as.numeric(sub(".*_TenPx(\\d+)", "\\1", sample))),
+    sample=paste(sub("_TenPx\\d+",  "", sample), plex, sep = "_")
+  ) %>% select(-plex)
+```
+
+
+```{r}
+# merging by sorting instead of dplyr joins because of efficiency
+sorted_prot_pub = protein_pub_long %>% filter(Protein_Id %in% proteins$`Protein IDs`) %>% arrange(Protein_Id, sample)
+sorted_prot = prot_full %>% rename(Protein_Id=`Protein IDs`) %>% 
+  filter(Protein_Id %in% protein_pub$Protein_Id, !is.na(code)) %>% 
+  arrange(Protein_Id, sample)
+
+cor(sorted_prot$mean_centered, sorted_prot_pub$value_norm)
+
+# Shuffle samples within plex
+rand[rand == 1:9]
+
+sorted_prot %>% ungroup() %>% 
+  arrange(Protein_Id, plex, label_no) %>% group_by(Protein_Id, plex) %>% 
+  mutate(value_rand=value_norm[rand], rand_idx=rand) %>% ungroup() %>% 
+  filter(is.finite(mean_centered), is.finite(value_norm), is.finite(value_rand)) %>% 
+  group_by(sample) %>% 
+  summarise(
+    v = cor(mean_centered, value_norm, method = "spearman"), 
+    v_rand = cor(mean_centered, value_rand, method = "spearman"), 
+    label_no=first(label_no), 
+    rand_idx=first(rand_idx)
+  )
+```
+
+```{r}
+prot_summed = prot_full %>% ungroup() %>% 
+  select(`Protein IDs`, code, value, tic_value, ratio, log2_ratio, mean_centered) %>%
+  filter(!is.na(code)) %>% group_by(`Protein IDs`, code) %>% 
+  summarise_all(mean, na.rm=T)
+```
+
+```{r}
+raw_values = prot_summed %>% ungroup() %>% select(`Protein IDs`, code, value) %>% pivot_wider(`Protein IDs`, code, values_from = value)
+tic_values = prot_summed %>% ungroup() %>% select(`Protein IDs`, code, tic_value) %>% pivot_wider(`Protein IDs`, code, values_from = tic_value)
+ratio_values = prot_summed %>% ungroup() %>% select(`Protein IDs`, code, ratio) %>% pivot_wider(`Protein IDs`, code, values_from = ratio)
+log2_values = prot_summed %>% ungroup() %>% select(`Protein IDs`, code, log2_ratio) %>% pivot_wider(`Protein IDs`, code, values_from = log2_ratio)
+mean_centered_values = prot_summed %>% ungroup() %>% select(`Protein IDs`, code, mean_centered) %>% pivot_wider(`Protein IDs`, code, values_from = mean_centered)
+```
+

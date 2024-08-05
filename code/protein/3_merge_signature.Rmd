@@ -1,0 +1,18 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+
+```{r,eval=F}
+wd<-paste0("W:/2022Meta/signature")
+a<-unlist(read.table(paste0(wd,"/rna+protein signature_endothelial.txt"))[,1])
+b<-unlist(read.table(paste0(wd,"/protein_up_endothelial.txt"))[,1])
+c<-unlist(read.table(paste0(wd,"/protein_down_endothelial.txt"))[,1])
+proSignature<-list("rotein_up_endothelial"=b,
+           "protein_down_endothelial"=c,
+           "rna+protein_endothelial"=a)
+save(proSignature,file=paste0(wd,"/proSignature.RData"))
+```
+
+

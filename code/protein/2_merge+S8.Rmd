@@ -1,0 +1,880 @@
+---
+title: "Merge all protein studies and RNA"
+author: zhang.yim
+date: "`r format(Sys.time(), '%d %B, %Y')`"
+output:
+  prettydoc::html_pretty:
+   theme: leonids
+   highlight: github
+   toc: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(cache = TRUE, warnings=FALSE, echo=FALSE)
+```
+# Load data
+```{r}
+#protein parameter
+ff<-"W:/2022Meta/Figure/integration"#figures
+tf<-"W:/2022Meta/Table/integration"#tables
+ptf<-"W:/2022Meta/Table/protein"#tables
+wd<-"W:/2022Meta/Data/protein/3"
+# ff<-"/home/users/allstaff/zhang.yim/2022Meta/Figure/integration"#figures
+# wd<-"/home/users/allstaff/zhang.yim/2022Meta/Data/protein/3"
+# wd1<-"/home/users/allstaff/zhang.yim/2022Meta/Data/RNA"
+# ptf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/protein"#tables
+# tf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/integration"#tables
+# tf1<-"/home/users/allstaff/zhang.yim/2022Meta/Table/RNA"#
+# wd<-"/Users/yumi/Downloads/protein/3"
+# tf<-paste0(wd,"/Table")
+# ff<-paste0(wd,"/Figure")
+dir.create(ff,showWarnings = F)
+dir.create(tf,showWarnings = F)
+project.pro<-c(3:8)
+pnotratio<-c(3,6,8)
+output<-"F"  #T or F
+
+#RNA parameter
+project1<-c(2,4,5,6,7,8,10,11) #projects with only 1 time point
+project2<-c(1,3,9) #those with 2 time points
+project<-c(project1,project2)
+short<-paste("Project",c("1-t1",2,"3-t1",4,5,6,"1-t2",7),sep="")
+long<-paste("Project",c(8,"9-t1","3-t2",10,11,"9-t2"),sep="")
+ff1<-"W:/2022Meta/Figure/RNA"#figures
+tf1<-"W:/2022Meta/Table/RNA"#tables
+wd1<-"W:/2022Meta/Data/RNA"
+omics<-c(rep("Protein",length(project.pro)),rep("RNA",length(c(project,project2))))
+
+library(Rsubread)
+library(limma)
+library(ggplot2)
+library(palettetown)
+library(UpSetR)
+library(pheatmap)
+library(preprocessCore)
+library(PerformanceAnalytics)
+library(org.Hs.eg.db)
+library(clusterProfiler)
+library(export)
+library(tidyr)
+library(magrittr)
+library(NMF)
+library(ggpubr)
+```
+ 
+ 
+# 1. Merge expressions 
+## protein table
+```{r,eval=F}
+exp<-list()
+exptab<-read.csv(paste0(ptf,"/1_logRatio",project.pro[1],".csv"))
+for(i in 1:length(project.pro)){
+  exp[[i]]<-read.csv(paste0(ptf,"/1_logRatio",project.pro[i],".csv"))
+  if(i>1){exptab<-merge(exptab,exp[[i]],by=1,all=T)}
+}
+names(exptab)[1]<-"uniprot"
+names(exptab)<-gsub("X","",names(exptab))
+if(output=="T"){write.csv(exptab,paste0(tf,"/1_log2Intall.csv"))}
+```
+
+```{r}
+exptab<-read.csv(paste0(tf,"/1_log2Intall.csv"),check.names = F)[,-1]
+```
+
+
+```{r}
+#sample
+a<-gsub("[.]","-",names(exptab))
+samples<-read.csv(paste0(wd,"/../Sample_info.csv"),header=T) %>% .[which(.$sample%in%a),]
+samples$t<-samples$time
+samples$time<-as.factor(samples$time)
+time_point<-levels(samples$time)
+samples$time<-as.character(samples$time)
+for (i in 1:length(time_point)) {
+  samples$time[which(samples$time==time_point[i])]<-paste0("t",i-1)
+}
+#color
+group <- as.factor(samples$project)
+group.col <- group
+names(group.col) <- samples$sample
+levels(group.col) <- pokepal(pokemon = 137, spread = nlevels(group))
+time<-as.factor(samples$time)
+pokedex(137, nlevels(group))
+```
+
+### MDS
+```{r}
+expm<-as.matrix(exptab[,-1])  
+rownames(expm)<-exptab[,1]
+plotMDS(expm,col=as.character(group.col),main="MDS of protein ratio")
+
+x<-grep("7",colnames(expm))
+plotMDS(expm[,-x],col=as.character(group.col)[-x],dim.plot = c(1:2),main="MDS of protein ratios-no S7")
+legend("topright", legend=c("S3","S4","S5","S6","S8"),
+       fill=levels(group.col)[-5], cex=0.8)
+if(output=="T"){graph2ppt(width=4,height=4.5,file=paste0(ff,"/2_MDSprotein.pptx"))}
+
+plotMDS(expm[,-x],col=as.character(group.col)[-x],dim.plot = c(1,3),main="MDS of scaled protein abundance-no S7")
+plotMDS(expm[,-x],col=as.character(group.col)[-x],dim.plot = c(1,4),main="MDS of scaled protein abundance-no S7")
+plotMDS(expm[,-x],col=as.character(group.col)[-x],dim.plot = c(2,3),main="MDS of scaled protein abundance-no S7")
+plotMDS(expm[,-x],col=as.character(group.col)[-x],dim.plot = c(2,4),main="MDS of scaled protein abundance-no S7")
+plotMDS(expm[,-x],col=as.character(group.col)[-x],dim.plot = c(3,4),main="MDS of scaled protein abundance-no S7")
+```
+
+```{r}
+expr<-apply(expm,2,function(x){rank(-x,na.last="keep")})
+plotMDS(expr,col=as.character(group.col),main="MDS of rank of protein ratio")
+```
+
+## RNA table
+```{r,eval=F}
+for(i in 1:length(project)){
+  x<-read.csv(paste0(tf1,"/logCPM",i,".csv"))
+  if(i==1){rnaexp<-x}else{
+    rnaexp<-merge(rnaexp,x,by=1,all=T)
+  }
+}
+load(file=paste0(wd1,"/fcanno.RData"))
+rnaexp<-cbind(gene=NA,rnaexp)
+rnaexp$gene<-fcanno$gene_name[match(rnaexp[,2],fcanno$GeneID)]
+if(output=="T"){write.csv(rnaexp[,-2],paste0(tf,"/logCPMall.csv"))}
+```
+
+### MDS
+```{r}
+rnaexp<-read.csv(paste0(tf,"/logCPMall.csv"),check.names = F)[,-1]
+names(rnaexp)<-gsub("X","",names(rnaexp))
+
+#sample
+samples1<-read.csv(paste0(wd1,"/Sample_info.csv"),header=T)
+samples1$t<-samples1$time
+samples1$time<-as.factor(samples1$time)
+time_point<-levels(samples1$time)
+samples1$time<-as.character(samples1$time)
+for (i in 1:length(time_point)) {
+  samples1$time[which(samples1$time==time_point[i])]<-paste0("t",i-1)
+}
+#color
+group1 <- as.factor(samples1$project)
+group.col1 <- group1
+names(group.col1) <- samples1$sample
+levels(group.col1) <- pokepal(pokemon = 159, spread = nlevels(group1))
+time<-as.factor(samples1$time)
+```
+
+```{r}
+expm1<-as.matrix(rnaexp[,-1])  
+rownames(expm1)<-rnaexp[,1]
+plotMDS(expm1,col=as.character(group.col1),main="MDS of RNA logCPM")
+legend("topright", legend=paste("P",levels(group1),sep=""),
+       fill=levels(group.col1)[], cex=0.8)
+if(output=="T"){graph2ppt(width=4,height=4.5,file=paste0(ff,"/2_MDSrna.pptx"))}
+```
+
+## Compare
+```{r,eval=F}
+a<-exptab
+names(a)[-1]<-paste0("Pro_",names(a)[-1])
+x<-bitr(a$uniprot, fromType="UNIPROT", toType="SYMBOL", OrgDb="org.Hs.eg.db")
+a<-cbind(gene=x$SYMBOL[match(a$uniprot,x$UNIPROT)],a)
+b<-rnaexp
+names(b)[-1]<-paste0("RNA_",names(b)[-1])
+expall<-merge(a,b,by="gene")
+expall<-expall[,-grep("uniprot",names(expall))]
+if(output=="T"){write.csv(expall,paste0(tf,"/4_RNA+protein_expall.csv"))}
+```
+
+```{r}
+expall<-read.csv(paste0(tf,"/4_RNA+protein_expall.csv"))[,-1]
+```
+
+```{r}
+samples$omics="Protein"
+samples1$omics="RNA"
+names(samples1)<-names(samples)
+sample2<-rbind(samples,samples1)
+group.col2<-as.factor(c(group.col,group.col1))
+```
+
+### MDS
+```{r}
+expm2<-as.matrix(expall[,-1])  
+rownames(expm2)<-expall[,1]
+#expm2<-as.matrix(scale(expm2,center = T,scale = T))
+plotMDS(expm2,
+        col=as.character(group.col2),
+        main="MDS of RNA logCPM+Protein abundance")
+```
+
+```{r,eval=F}
+library(ggfortify)
+a<-expm2
+a[is.na(a)==T]<-0
+pca <- prcomp(t(a), scale=T)
+b<-as.data.frame(t(a))
+b$color<-names(group.col2)
+b$sample<-sample2$sample
+b$omics<-c(rep("Protein",length(group.col)),rep("RNA",length(group.col1)))
+autoplot(pca, data = b, color = "omics")+
+  theme_bw()+
+  geom_text(vjust=-2, label=b$sample,color="grey38",size=2.5) +
+  labs(title="PCA of Protein+RNA")+
+  theme(title = element_text(size=14,face="bold",hjust = 0.5),
+        plot.title = element_text(hjust = 0.5))+
+  labs(x = "PC1",y = "PC2")+
+  theme(panel.grid=element_blank(),panel.border=element_blank(),
+        axis.line=element_line(linewidth=1,colour="black"))
+
+```
+
+### NMF Clustering
+```{r}
+#define function
+doNMF <- function(mat, rank, nrun, save = T, save.name = NULL) {
+ if(save & is.null(save.name)) {
+ stop("A file name (save.name) must be provided for the result to be saved")
+ }
+ newmat <- apply(mat, 1, sd) %>%
+ divide_by(rowMeans(mat)) %>%
+ order(decreasing = T) %>%
+ mat[., ] %>%
+ extract(1:round(nrow(mat)*0.25), )
+ newmat <- apply(newmat, 1, median) %>%
+ sweep(newmat, 1, ., "-") %>%
+ as.matrix
+ res <- posneg(newmat) %>%
+ subset(., rowSums(.) > 0) %>%
+ nmf(x = ., rank = rank, nrun = nrun, seed = 123456)
+ if (save) {
+ saveRDS(res, save.name)
+ }
+ return(res)
+}
+```
+
+```{r}
+#make expression matrix
+matr<-rnaexp[,-1]
+rownames(matr)<-make.names(rnaexp$gene,unique = T)
+matp<-expm[which(rowSums(is.na(expm))<0.5*ncol(expm)),]
+```
+
+
+```{r,warnings=F,eval=F}
+#NMF
+rank.r <- doNMF(matr, 2:7, 50, save.name =paste0(tf,"/RankSurvey_mRNA.rds") )
+rank.p <- doNMF(matp, 2:7, 50, save.name =paste0(tf,"/RankSurvey_protein.rds"))
+```
+
+```{r}
+#load NMF result
+rank.r <-readRDS(paste0(tf,"/RankSurvey_protein.rds"))
+rank.p <-readRDS(paste0(tf,"/RankSurvey_mRNA.rds"))
+```
+
+
+```{r}
+#plot correlation coefficient
+rank.r$measures %>% {
+ dat = .
+ c <- ggline(dat, x = "rank", y = "cophenetic", xlab = "Rank", ylab = "Cophenetic coefficient", ggtheme = theme_pubr(base_size = 10))
+ s <- ggline(dat, x = "rank", y = "silhouette.consensus", xlab = "Rank", ylab = "Silhouette coefficient", ggtheme = theme_pubr(base_size = 10))
+ ggarrange(c, s, ncol = 2)
+}
+
+rank.p$measures %>% {
+ dat = .
+ c <- ggline(dat, x = "rank", y = "cophenetic", xlab = "Rank", ylab = "Cophenetic coefficient", ggtheme = theme_pubr(base_size = 10))
+ s <- ggline(dat, x = "rank", y = "silhouette.consensus", xlab = "Rank", ylab = "Silhouette coefficient", ggtheme = theme_pubr(base_size = 10))
+ ggarrange(c, s, ncol = 2)
+}
+#reach a high value at 6
+nbest<-2
+```
+
+```{r,eval=F}
+# subtyping
+nmf.r <- doNMF( matr, nbest, 200, save.name =paste0(tf,"/NMF_mRNA.rds"))
+nmf.p <- doNMF(matp, nbest, 200, save.name =paste0(tf,"/NMF_protein.rds"))
+# mat<-matr
+# newmat <- apply(mat, 1, sd) %>%
+#  divide_by(rowMeans(mat)) %>%
+#  order(decreasing = T) %>%
+#  mat[., ] %>%
+#  extract(1:round(nrow(mat)*0.25), )
+#  newmat <- apply(newmat, 1, median) %>%
+#  sweep(newmat, 1, ., "-") %>%
+#  as.matrix
+# 
+#  res <- posneg(newmat) %>%
+#  subset(., rowSums(.) > 0) %>%
+#  nmf(x = ., rank = rank, nrun = 50, seed = 123456)
+```
+
+```{r}
+#load NMF result
+nmf.r <-readRDS(paste0(tf,"/NMF_mRNA.rds"))
+nmf.p <-readRDS(paste0(tf,"/NMF_protein.rds"))
+
+assignment.r <- cutree(hclust(as.dist(1-nmf.r@consensus)), nbest)
+assignment.p <- cutree(hclust(as.dist(1-nmf.p@consensus)), nbest)
+```
+
+
+```{r}
+#RNA
+sg<-assignment.r[colnames(matr)] %>%
+ na.omit %>%
+ as.data.frame %>%
+ set_colnames("Subgroup") %>%
+ dplyr::mutate(Subgroup = as.character(Subgroup))
+plotMDS(matr,
+        col=as.character(sg$Subgroup),
+        main="Subgroup of RNA samples")
+
+#protein
+sg1<-assignment.p[colnames(matp)] %>%
+ na.omit %>%
+ as.data.frame %>%
+ set_colnames("Subgroup") %>%
+ dplyr::mutate(Subgroup = as.character(Subgroup))
+plotMDS(matp,
+        col=as.character(sg1$Subgroup),
+        main="Subgroup of protein samples")
+```
+
+
+# 2.Merge log2FC
+## RNA table
+```{r,eval=F}
+#table
+trend=c(2)
+delist<-data.frame()
+for(x in 1:11){
+  print(x)
+  if(x%in%trend){
+    y<-read.csv(paste0(ptf,"/../RNA/2_DEgenelist",x,".csv"))[-16]
+    print(colnames(y)[16])}else{y<-read.csv(paste0(ptf,"/../RNA/2_DEgenelist",x,".csv"))}
+  y$project<-x
+  delist<-rbind(delist,y)
+}
+#list
+DElist <- list()
+for(i in project1){
+  DElist<-append(DElist,list(unique(delist[which(delist$project==i),])))
+}
+names(DElist)<-paste0("Project",project1)
+for (i in project2) {
+  y<-subset(delist,project==i)
+  t1<-unique(delist$Comparison[which(delist$project==i)])[1]
+  t2<-unique(delist$Comparison[which(delist$project==i)])[2]
+  DElist<-append(DElist,list(unique(y[which(y$Comparison==t1),])))
+  DElist<-append(DElist,list(unique(y[which(y$Comparison==t2),])))
+  names(DElist)
+}
+names(DElist)[(length(project1)+1):length(DElist)]<-paste0(rep(paste0("Project",project2),each=2),rep(c("-t1","-t2"),time=length(project2)))
+for(i in 1:length(DElist)){
+  a<-data.frame(gene=DElist[[i]]$gene_name,logFC=DElist[[i]]$logFC)
+  names(a)[2]<-names(DElist)[[i]]
+  if(i==1){exptab<-a}else{exptab<-merge(exptab,a,by=1,all=T)}
+}
+fctab2<-exptab
+if(output=="T"){write.csv(fctab2,paste0(ptf,"/../RNA/1_logFCall.csv"))}
+```
+
+## protein table
+```{r,eval=F}
+exp<-list()
+exptab<-read.csv(paste0(ptf,"/2_DEgenelist_all",project.pro[1],".csv"))
+exptab<-data.frame(uniprot=exptab$uniprot,S3=exptab$logFC)
+for(i in 1:length(project.pro)){
+  exp[[i]]<-read.csv(paste0(ptf,"/2_DEgenelist_all",project.pro[i],".csv"))
+  exp[[i]]<-data.frame(uniprot= exp[[i]][,grep("uniprot|protein_name",names(exp[[i]]))],logFC= exp[[i]]$logFC)
+  names(exp[[i]])[2]<-paste0("S",project.pro[i])
+  if(i>1){exptab<-merge(exptab,exp[[i]],by=1,all=T)}
+}
+fctab<-exptab
+a<-bitr(fctab$uniprot, fromType="UNIPROT", toType="SYMBOL", OrgDb="org.Hs.eg.db")
+fctab$gene<-a$SYMBOL[match(fctab$uniprot,a$UNIPROT)]
+if(output=="T"){write.csv(fctab,paste0(ptf,"/1_logFCall.csv"))}
+```
+
+## Overlap
+```{r}
+fctab2<-read.csv(paste0(ptf,"/../RNA/1_logFCall.csv"))[,-1] #RNA
+fctab<-read.csv(paste0(ptf,"/1_logFCall.csv"))[,-1] #protein
+```
+
+### overlap genes
+```{r}
+plist<-list()
+for(i in 1:length(project.pro)){
+  plist[[i]]<-fctab$gene[which(is.na(fctab[,grep(as.character(project.pro[i]),names(fctab))]==F))]
+}
+rlist<-list()
+for(i in 1:(ncol(fctab2)-1)){
+  rlist[[i]]<-fctab2$gene[which(is.na(fctab2[,i+1]==F))]
+}
+glist<-c(plist,rlist)
+names(glist)<-c(names(fctab)[grep("S",names(fctab))],names(fctab2)[grep("Pro",names(fctab2))])
+
+for(i in 1:length(glist)){
+  glist[[i]]<-glist[[i]][is.na(glist[[i]])==F]
+}
+```
+
+#### heatmap
+```{r}
+overlap<-as.data.frame(matrix(ncol=length(glist),nrow=length(glist)))
+for(i in 1:length(glist)){
+  for(j in 1:length(glist)){
+    overlap[i,j]<-length(intersect(glist[[i]],glist[[j]]))
+  }
+}
+rownames(overlap)<-names(glist)
+names(overlap)<-names(glist)
+
+overlapr<-as.data.frame(matrix(ncol=length(glist),nrow=length(glist)))
+for(i in 1:length(glist)){
+  for(j in 1:length(glist)){
+    if(i==j){overlapr[i,j]<-1
+    next}
+    a<-glist[[i]][is.na(glist[[i]])==F]
+    b<-glist[[j]][is.na(glist[[j]])==F]
+    l<-min(length(a),length(b))
+    overlapr[i,j]<-length(intersect(a,b))/l
+  }
+}
+rownames(overlapr)<-names(glist)
+names(overlapr)<-names(glist)
+```
+
+
+```{r}
+ann_col<-as.data.frame(matrix(ncol=1,nrow=nrow(overlap)))
+ann_col[,1]<-c(rep("Protein",length(project.pro)),rep("RNA",length(rlist)))
+rownames(ann_col)<-names(overlap)
+names(ann_col)<-"Omics"
+ann_row<-ann_col
+mycolors<-list(Omics=c('Protein'=as.character(levels(group.col)[1]),'RNA'=as.character(levels(group.col)[2])))
+               
+pheatmap(overlapr,cluster_rows = F,cluster_cols = F,
+         annotation_col=ann_col,
+          annotation_row=ann_row,
+          border_color="white",
+          color=colorRampPalette(c("steelblue", "white", "lightcoral"))(50),
+          annotation_colors=mycolors,
+         display_numbers = T,number_color = "red",
+          main="Ratio of overlap of identified proteins and RNA")
+```
+```{r}
+pheatmap(overlap,cluster_rows = F,cluster_cols = F,
+         annotation_col=ann_col,
+          annotation_row=ann_row,
+          border_color="white",
+          color=colorRampPalette(c("steelblue", "white", "lightcoral"))(50),
+          annotation_colors=mycolors,
+         display_numbers = T,number_color = "red",
+          main="Ratio of overlap of identified proteins and RNA",
+         number_format = "%.0f")
+if(output=="T"){graph2ppt(file=paste0(ff,"/2_overlap.pptx"),width=8,height=4)}
+```
+
+
+#### upset plot
+```{r}
+upset_list <- glist
+upset(fromList(upset_list),
+      nsets=100,
+      nintersects=40,
+      order.by="freq",
+      keep.order=F,
+      mb.ratio=c(0.6,0.4))
+if(output=="T"){graph2ppt(file=paste0(ff,"/2_Upset.pptx"),width=7,height=5)}
+```
+
+## Correlation
+### sample wise correlation
+```{r,warning=F}
+load(paste0(tf1,"/3signature.RData"))
+fcmerge<-merge(fctab,fctab2,by="gene")
+fcmerge<-fcmerge[,-c(grep("mean|uniprot",names(fcmerge)))]
+a<-as.matrix(fcmerge[,-1])
+rownames(a)<-fcmerge$gene
+# chart.Correlation(a[,6:ncol(a)], histogram=TRUE, pch=19,na.action = na.omit)
+# if(output=="T"){graph2pdf(file=paste0(ff,"/2_corplot_rna.pdf"),width=8,height=6)}
+chart.Correlation(a[rownames(a)%in%pr$DEG,], histogram=TRUE, pch=19,na.action = na.omit)
+if(output=="T"){graph2pdf(file=paste0(ff,"/2_corplot_DEG.pdf"),width=8,height=6)}
+
+chart.Correlation(a, histogram=TRUE, pch=19,na.action = na.omit,method="spearman")
+#if(output=="T"){graph2pdf(file=paste0(ff,"/2_corplot_sp.pdf"),width=8,height=6)}
+```
+
+```{r}
+x<-as.matrix(fcmerge[,-1]) %>% 
+ .[,-which(colSums(is.na(.)==T)>0.9*nrow(.))]
+y<-c(rep("Protein",length(grep("S",colnames(x)))),
+     rep("RNA",length(grep("Pro",colnames(x)))))
+plotMDS(x[,1:11],main="MDS of protein+RNA logFC")
+```
+
+### genewise correlation
+```{r}
+a<-grep("S",names(fcmerge))
+b<-grep("RNA",names(fcmerge))
+core<-c()
+fcmerge$nexp<-NA
+for(i in 1:nrow(fcmerge)){
+  x<-fcmerge[i,]
+  c<-x[a] #pro
+  d<-x[b] #RNA
+  c<-c[is.na(c)==F]#remove na
+  d<-d[is.na(d)==F]
+  e<-min(length(c),length(d))
+  fcmerge$nexp[i]<-e
+  if(e<0){ #more than 4 values
+    core<-append(core,NA)
+    next}
+  l<-max(length(c),length(d))
+  if(length(c)<l){
+    l1<-l-length(c)
+    c<-c(c,rep(NA,l1))}
+  if(length(d)<l){
+    l1<-l-length(d)
+    d<-c(d,rep(NA,l1))}
+  z<-cor(c,d,use = "na.or.complete")
+  core<-append(core,z)
+}
+fcmerge$corr<-core #1181 for 4+,311 for 5+
+table(fcmerge$nexp)
+if(output=="T"){write.csv(fcmerge,paste0(ptf,"/4_RNA+protein_logFC.csv"))}
+```
+
+```{r}
+fcmerge1<-subset(fcmerge,nexp>4)
+m<-median(fcmerge1$corr)
+ggplot(fcmerge1,aes(x=corr))+
+  geom_histogram( position="identity",alpha=0.5,fill=c("#56B4E9"))+
+  geom_vline(aes(xintercept=m),size=1.2,linetype="dashed",color="#F89088")+
+  labs(x="Correlation of RNA-protein LogFC(genewise)",y="")+
+  annotate("text", x=m-0.25, y=20, label=paste0("Median=",sprintf(m, fmt = '%#.2f')  ), angle=0, size=6, color="#F89088")+
+  theme_classic()
+```
+
+#### function
+```{r}
+quantile(fcmerge1$corr)
+fcmerge1$corlevel<-"Medium"
+fcmerge1$corlevel[which(fcmerge1$corr>quantile(fcmerge1$corr)[4])]<-"High"
+fcmerge1$corlevel[which(fcmerge1$corr<quantile(fcmerge1$corr)[2])]<-"Low"
+x<-bitr(fcmerge1$gene, fromType="SYMBOL", toType="ENTREZID", OrgDb="org.Hs.eg.db")
+fcmerge1$EntrezID<-x$ENTREZID[match(fcmerge1$gene,x$SYMBOL)]
+
+kegg1<-data.frame(enrichKEGG(fcmerge1$EntrezID[which(fcmerge1$corlevel=="High")], organism="hsa", pvalueCutoff=0.05, pAdjustMethod="BH", qvalueCutoff=0.1))
+kegg1$corlevel<-"High"
+kegg2<-data.frame(enrichKEGG(fcmerge1$EntrezID[which(fcmerge1$corlevel=="Medium")], organism="hsa", pvalueCutoff=0.05, pAdjustMethod="BH", qvalueCutoff=0.1))
+kegg2$corlevel<-"Medium"
+kegg3<-data.frame(enrichKEGG(fcmerge1$EntrezID[which(fcmerge1$corlevel=="Low")], organism="hsa", pvalueCutoff=0.05, pAdjustMethod="BH", qvalueCutoff=0.1))
+kegg3$corlevel<-"Low"
+kegg_all<-rbind(kegg1,kegg2)
+kegg_all<-rbind(kegg_all,kegg3)
+```
+
+```{r}
+kegg_all$Gene_ratio<-kegg_all$GeneRatio
+kegg_all$P<-kegg_all$p.adjust
+kegg_all<-arrange(kegg_all,P)
+kegg_all$Pathway<-kegg_all$Description
+kegg_all$Pathway<-factor(kegg_all$Pathway,levels=unique(kegg_all$Pathway))
+kegg_all$Group<-as.factor(kegg_all$corlevel)
+print(fcmerge1$gene[which(fcmerge1$corlevel=="High")],quote=F,)
+```
+
+```{r Pathway-enrichment-KEGG}
+ggplot(kegg_all,aes(x=Group,y=Pathway))+
+  geom_point(aes(col=P, size=Gene_ratio))+
+  scale_color_gradient(low="#F28E2B",high = "#BAB0AC")+
+  labs(x='',y='')+
+  #scale_x_continuous(breaks=project)+
+  ggtitle("KEGG for high and low correlated RNA-protein")+
+  theme(axis.text.x=element_text(angle = 0, hjust = 0.5, vjust = 0.5))+
+  theme_bw()+
+  theme(title = element_text(size=10,face="bold",hjust = 0.8),
+        axis.text = element_text(size=10))+
+  theme(panel.grid=element_blank(),panel.border=element_blank(),
+        axis.line=element_line(size=1,colour="black"))
+```
+
+
+### omics correlaton
+```{r}
+# extract matched genes
+
+#match<-bitr(fctab$uniprot, fromType="UNIPROT", toType="SYMBOL", OrgDb="org.Hs.eg.db")
+#fctab<-subset(fctab,uniprot%in%match$UNIPROT)
+#fctab<-cbind(gene=match$SYMBOL[match(fctab$uniprot,match$UNIPROT)],fctab)
+#fctab2<-subset(fctab2,gene%in%match$SYMBOL)
+#fctab2<-cbind(uniprot=match$UNIPROT[match(fctab2$gene,match$SYMBOL)],fctab2)
+fctab2$mean<-rowMeans(fctab2[,grep("Project",names(fctab2))],na.rm=T)
+fctab$mean<-rowMeans(fctab[,grep("S",names(fctab))],na.rm=T)
+```
+
+```{r,eval=F}
+fcplot<-merge(data.frame(fctab$gene,fctab$mean),data.frame(fctab2$gene,fctab2$mean),by=1)
+names(fcplot)<-c("Gene","logFC.RNA","logFC.protein")
+a<-fcplot[complete.cases(2:3),]
+cor.test(a[,2],a[,3])
+ggplot(fcplot,aes(x=logFC.RNA,y=logFC.protein))+
+  geom_point()+
+  geom_smooth(method=lm, color="red",se=FALSE)+
+  theme_classic()
+```
+
+
+#### endothelial
+```{r,eval=F}
+load(paste0(tf1,"/3signature.RData"))
+
+#endothelial S6,7 in rna,S5 in pro
+a<-fctab[,grep("gene|S5",names(fctab))]
+b<-fctab2[,grep("gene|Project7",names(fctab2))]
+fcplot<-merge(a,b,by="gene")
+names(fcplot)<-c("Gene","logFC.protein","logFC.RNA7")
+fcplot$DEsig<-"F"
+fcplot$DEsig[which(fcplot$Gene%in%pr$DEG)]<-"T"
+fcplot$PRsig<-"F"
+fcplot$PRsig[which(fcplot$Gene%in%unlist(list(pr$PRup,pr$PRdown)))]<-"T"
+a<-fcplot[complete.cases(2:3),]
+cor.test(a[,2],a[,3])
+b<-subset(a,Gene%in%pr$DEG)
+cor.test(b[,2],b[,3])
+b<-subset(a,Gene%in%unlist(list(pr$PRup,pr$PRdown)))
+cor.test(b[,2],b[,3])
+ggplot(fcplot,aes(x=logFC.RNA7,y=logFC.protein,color=DEsig))+
+  geom_point()+
+  scale_color_manual(values=c("black", "red"))+
+  theme_minimal()+
+  geom_vline(aes(xintercept = 0))+
+  geom_hline(aes(yintercept = 0))+
+  geom_hline(yintercept=c(0.2,-0.2),linetype="dashed", color = "red")+
+  geom_vline(xintercept =c(0.2,-0.2),linetype="dashed", color = "red")+
+  labs(title="RNAp7-protein Log2FC in endothelial cells")+
+  geom_smooth(method=lm, color="red",se=FALSE)
+if(output=="T"){graph2ppt(width=4.5,height=4,file=paste0(ff,"/2.1_cross7.pptx"))}
+
+ggplot(fcplot,aes(x=logFC.RNA7,y=logFC.protein,color=PRsig))+
+  geom_point()+
+  scale_color_manual(values=c("black", "red"))+
+  theme_minimal()+
+  geom_vline(aes(xintercept = 0))+
+  geom_hline(aes(yintercept = 0))+
+  labs(title="LogFC in endothelial cells_S7")+
+  geom_smooth(method=lm, color="red",se=FALSE)
+```
+
+
+```{r,eval=F}
+#endothelial S6 in rna,S5 in pro
+a<-fctab[,grep("gene|S5",names(fctab))]
+b<-fctab2[,grep("gene|Project6",names(fctab2))]
+fcplot<-merge(a,b,by="gene")
+names(fcplot)<-c("Gene","logFC.protein","logFC.RNA6")
+fcplot$DEsig<-"F"
+fcplot$DEsig[which(fcplot$Gene%in%pr$DEG)]<-"T"
+fcplot$PRsig<-"F"
+fcplot$PRsig[which(fcplot$Gene%in%unlist(list(pr$PRup,pr$PRdown)))]<-"T"
+a<-fcplot[complete.cases(2:3),]
+cor.test(a[,2],a[,3])
+b<-subset(a,Gene%in%pr$DEG)
+cor.test(b[,2],b[,3])
+b<-subset(a,Gene%in%unlist(list(pr$PRup,pr$PRdown)))
+cor.test(b[,2],b[,3])
+ggplot(fcplot,aes(x=logFC.RNA6,y=logFC.protein,color=DEsig))+
+  geom_point()+
+  scale_color_manual(values=c("black", "red"))+
+  theme_minimal()+
+  geom_vline(aes(xintercept = 0))+
+  geom_hline(aes(yintercept = 0))+
+  geom_hline(yintercept=c(0.2,-0.2),linetype="dashed", color = "red")+
+  geom_vline(xintercept =c(0.2,-0.2),linetype="dashed", color = "red")+
+  labs(title="RNAp6-protein Log2FC in endothelial cells")+
+  geom_smooth(method=lm, color="red",se=FALSE)
+if(output=="T"){graph2ppt(width=4.5,height=4,file=paste0(ff,"/2.1_cross6.pptx"))}
+
+ggplot(fcplot,aes(x=logFC.RNA6,y=logFC.protein,color=PRsig))+
+  geom_point()+
+  scale_color_manual(values=c("black", "red"))+
+  theme_minimal()+
+  geom_vline(aes(xintercept = 0))+
+  geom_hline(aes(yintercept = 0))+
+  labs(title="LogFC in endothelial cells_S6")+
+  geom_smooth(method=lm, color="red",se=FALSE)
+```
+
+
+```{r,eval=F}
+#endothelial S6 in rna,S7in rna
+a<-fctab2[,grep("gene|Project6",names(fctab2))]
+b<-fctab2[,grep("gene|Project7",names(fctab2))]
+fcplot<-merge(a,b,by="gene")
+names(fcplot)<-c("Gene","logFC.RNAS6","logFC.RNAS7")
+fcplot$DEsig<-"F"
+fcplot$DEsig[which(fcplot$Gene%in%pr$DEG)]<-"T"
+fcplot$PRsig<-"F"
+fcplot$PRsig[which(fcplot$Gene%in%unlist(list(pr$PRup,pr$PRdown)))]<-"T"
+a<-fcplot[complete.cases(2:3),]
+cor.test(a[,2],a[,3])
+b<-subset(a,Gene%in%pr$DEG)
+cor.test(b[,2],b[,3])
+b<-subset(a,Gene%in%unlist(list(pr$PRup,pr$PRdown)))
+cor.test(b[,2],b[,3])
+ggplot(fcplot,aes(x=logFC.RNAS6,y=logFC.RNAS7,color=DEsig))+
+  geom_point()+
+  scale_color_manual(values=c("black", "red"))+
+  theme_minimal()+
+  geom_vline(aes(xintercept = 0))+
+  geom_hline(aes(yintercept = 0))+
+  geom_hline(yintercept=c(0.2,-0.2),linetype="dashed", color = "red")+
+  geom_vline(xintercept =c(0.2,-0.2),linetype="dashed", color = "red")+
+  labs(title="RNAp6-RNAp7 Log2FC in endothelial cells")+
+  geom_smooth(method=lm, color="red",se=FALSE)
+if(output=="T"){graph2ppt(width=4.5,height=4,file=paste0(ff,"/2.1_cross6+7.pptx"))}
+
+ggplot(fcplot,aes(x=logFC.RNAS6,y=logFC.RNAS7,color=PRsig))+
+  geom_point()+
+  scale_color_manual(values=c("black", "red"))+
+  theme_minimal()+
+  geom_vline(aes(xintercept = 0))+
+  geom_hline(aes(yintercept = 0))+
+  labs(title="LogFC in endothelial cells_RNA")+
+  geom_smooth(method=lm, color="red",se=FALSE)
+```
+
+#### airway
+```{r,eval=F}
+#airway S3 in rna,S7 in pro
+a<-fctab[,grep("gene|S7",names(fctab))]
+b<-fctab2[,grep("gene|Project3",names(fctab2))]
+fcplot<-merge(a,b[,c(1:2)],by=1)
+names(fcplot)<-c("Gene","logFC.RNAt1","logFC.protein")
+x<-fcplot[complete.cases(2:3),]
+cor.test(x[,2],x[,3])
+ggplot(fcplot,aes(x=logFC.RNAt1,y=logFC.protein))+
+  geom_point()+
+  labs(title="LogFC in airway cells")+
+  geom_smooth(method=lm, color="red",se=FALSE)+
+  theme_classic()
+
+fcplot<-merge(a,b[,c(1,3)],by=1)
+names(fcplot)<-c("Gene","logFC.RNAt2","logFC.protein")
+x<-fcplot[complete.cases(2:3),]
+cor.test(x[,2],x[,3])
+ggplot(fcplot,aes(x=logFC.RNAt2,y=logFC.protein))+
+  geom_point()+
+  labs(title="LogFC in airway cells")+
+  geom_smooth(method=lm, color="red",se=FALSE)+
+  theme_classic()
+```
+
+
+
+# 3. Merge P values
+## RNA table
+```{r,eval=F}
+v="adj.P.Val"
+vname="limmaP"
+# v="^t$"
+# vname="t"
+#table
+trend=c(2)
+delist<-data.frame()
+for(x in 1:11){
+  print(x)
+  if(x%in%trend){
+    y<-read.csv(paste0(ptf,"/../RNA/2_DEgenelist",x,".csv"))[-16]
+    print(colnames(y)[16])}else{y<-read.csv(paste0(ptf,"/../RNA/2_DEgenelist",x,".csv"))}
+  y$project<-x
+  delist<-rbind(delist,y)
+}
+#list
+DElist <- list()
+for(i in project1){
+  DElist<-append(DElist,list(unique(delist[which(delist$project==i),])))
+}
+names(DElist)<-paste0("Project",project1)
+for (i in project2) {
+  y<-subset(delist,project==i)
+  t1<-unique(delist$Comparison[which(delist$project==i)])[1]
+  t2<-unique(delist$Comparison[which(delist$project==i)])[2]
+  DElist<-append(DElist,list(unique(y[which(y$Comparison==t1),])))
+  DElist<-append(DElist,list(unique(y[which(y$Comparison==t2),])))
+  names(DElist)
+}
+names(DElist)[(length(project1)+1):length(DElist)]<-paste0(rep(paste0("Project",project2),each=2),rep(c("-t1","-t2"),time=length(project2)))
+
+for(i in 1:length(DElist)){
+  a<-data.frame(gene=DElist[[i]]$gene_name,P=DElist[[i]][,grep(v,names(DElist[[i]]))])
+  names(a)[2]<-names(DElist)[[i]]
+  if(i==1){exptab<-a}else{exptab<-merge(exptab,a,by=1,all=T)}
+}
+fctab2<-exptab
+if(output=="T"){write.csv(fctab2,paste0(ptf,"/../RNA/1_",vname,"all.csv"))}
+```
+
+## protein table
+```{r,eval=F}
+v="adj.P.Val"
+vname="limmaP"
+# v="^t$"
+# vname="t"
+exp<-list()
+exptab<-read.csv(paste0(ptf,"/2_DEgenelist_all",project.pro[1],".csv"))
+exptab<-data.frame(uniprot=exptab$uniprot,S3=exptab[,grep(v,names(exptab))])
+for(i in 1:length(project.pro)){
+  exp[[i]]<-read.csv(paste0(ptf,"/2_DEgenelist_all",project.pro[i],".csv"))
+  exp[[i]]<-data.frame(uniprot= exp[[i]][,grep("uniprot|protein_name",names(exp[[i]]))],P= exp[[i]]$adj.P.Val)
+  names(exp[[i]])[2]<-paste0("S",project.pro[i])
+  if(i>1){exptab<-merge(exptab,exp[[i]],by=1,all=T)}
+}
+fctab<-exptab
+a<-bitr(fctab$uniprot, fromType="UNIPROT", toType="SYMBOL", OrgDb="org.Hs.eg.db")
+fctab$gene<-a$SYMBOL[match(fctab$uniprot,a$UNIPROT)]
+if(output=="T"){write.csv(fctab,paste0(ptf,"/1_",vname,"all.csv"))}
+```
+
+## Correlation
+```{r}
+vname="limmaP"
+tab2<-read.csv(paste0(ptf,"/../RNA/1_",vname,"all.csv"))[,-1] #RNA
+tab<-read.csv(paste0(ptf,"/1_",vname,"all.csv"))[,-1] #protein
+all<-merge(tab,tab2,by="gene")
+all<-all[,-grep("uni",names(all))]
+#if(output=="T"){write.csv(all,paste0(tf,"/1_limmaP_RNA+protein.csv"))}
+```
+
+```{r}
+a<-as.matrix(all[,-1])
+rownames(a)<-all$gene
+chart.Correlation(a, histogram=TRUE, pch=19,na.action = na.omit)
+if(output=="T"){graph2pdf(file=paste0(ff,"/2_corplot_P.pdf"),width=8,height=6)}
+```
+
+
+# 4. Merge t values
+## Correlation
+```{r}
+vname="t"
+tab2<-read.csv(paste0(ptf,"/../RNA/1_",vname,"all.csv"))[,-1] #RNA
+tab<-read.csv(paste0(ptf,"/1_",vname,"all.csv"))[,-1] #protein
+all<-merge(tab,tab2,by="gene")
+all<-all[,-grep("uni",names(all))]
+#if(output=="T"){write.csv(all,paste0(tf,"/1_",vname,"_RNA+protein.csv"))}
+```
+
+```{r}
+a<-as.matrix(all[,-1])
+rownames(a)<-all$gene
+chart.Correlation(a, histogram=TRUE, pch=19,na.action = na.omit)
+if(output=="T"){graph2pdf(file=paste0(ff,"/2_corplot_",vname,".pdf"),width=8,height=6)}
+```
+

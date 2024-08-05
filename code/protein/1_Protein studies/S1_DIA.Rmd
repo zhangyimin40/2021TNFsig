@@ -1,0 +1,23 @@
+---
+title: "TNF Protein Study 1 DIA"
+output: html_notebook
+---
+
+```{r}
+ff<-"W:/2022Meta/Figure/RNA"#figures
+tf<-"W:/2022Meta/Table/RNA"#tables
+wd<-"W:/2022Meta/Data/RNA"
+#fd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/RNA"
+#wd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/RNA"
+# wd<-"/Users/yumi/Downloads/RNA"
+# tf<-paste0(wd,"/Table")
+# ff<-paste0(wd,"/Figure")
+output<-"F"  #T or F
+
+library("iq")vv
+```
+
+```{r}
+
+```
+

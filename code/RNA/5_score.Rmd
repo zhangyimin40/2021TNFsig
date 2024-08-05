@@ -1,0 +1,306 @@
+---
+title: "5_score"
+output: html_notebook
+---
+output="T"
+Projectno<-1
+```{r}
+ff<-"W:/2022Meta/Figure/RNA"#figures
+tf<-"W:/2022Meta/Table/RNA"#tables
+wd<-"W:/2022Meta/Data/RNA"
+#fd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/RNA"
+#wd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/RNA"
+library(ggplot2,quietly = T)
+library(export,quietly = T)
+library(RColorBrewer)
+project<-c(1:11)
+project1<-c(2,4,5,6,7,8,10,11) #projects with only 1 time point
+project2<-c(1,3,9) #those with 2 time points
+t_test=c(0.05,0.01,0.005,0.001,0.0005,0.0001)
+cutoff=8 # early and late
+```
+
+
+```{r}
+#load(paste0(tf,"/pr_genelist.RData"))
+load(file=paste0(wd,"/fcanno.RData"))
+trend=c(2)
+delist<-data.frame()
+for(x in 1:11){
+  print(x)
+  if(x%in%trend){
+    y<-read.csv(paste0(tf,"/2_DEgenelist",x,".csv"))[-16]
+    print(colnames(y)[16])}else{y<-read.csv(paste0(tf,"/2_DEgenelist",x,".csv"))}
+  y$project<-x
+  delist<-rbind(delist,y)
+}
+samples <- read.csv(paste0(wd,"/Sample_info.csv"))
+samples$group2<-"Control"
+samples$group2[which(samples$time <= cutoff & samples$time>0)] <- "Early"
+samples$group2[which(samples$time > cutoff)] <- "Late"
+load(file=paste0(tf,"/pr_res.RData"))
+```
+
+# 1 rank-based scoring
+## functions
+### calculate score
+```{r}
+rscore<-function(sig1,sig2,data,gene,sample){
+  output<-data.frame(sample=sample,score=NA)
+  for(i in 1:length(sample)){
+    r1<-rank(-data[,i])[match(sig1,gene)]
+    r1<-r1[!is.na(r1)]
+    r2<-rank(data[,i])[match(sig2,gene)]
+    r2<-r2[!is.na(r2)]
+    s=sum(r1)/length(sig1)+sum(r2)/length(sig2)
+    s=1-s/(2*length(gene))
+    output[i,2]<-s
+  }
+  return(output)
+}#sig1 is up and sig2 is down
+```
+
+```{r}
+rscore.int<-function(project,sample.tab,pr_genelist,fcanno){
+  for(Projectno in project){
+  #load sample info
+  print(Projectno)
+  samples<-sample.tab[which(sample.tab$project==Projectno),]
+  fc<-read.table(paste0(wd,"/",Projectno,".txt"),header = TRUE)
+  strsplit(names(fc),"SRR[0-9]*[.]")
+  for(i in 1:length(names(fc))){
+    x<-strsplit(names(fc)[i],"aligned_star.")[[1]][2]
+    x<-unlist(strsplit(x,".SRR")[[1]][1])
+    if(grepl("SRR",x)==T){names(fc)[i]<-x}
+  }
+  names(fc)[1]<-"GeneID"
+  x<-fc[,match(samples$sra,names(fc))]
+  fc[,7:ncol(fc)]<-x
+  names(fc)[7:ncol(fc)]<-samples$sra
+  raw_count <- DGEList(counts=fc[,7:ncol(fc)], genes=fcanno[match(fc$GeneID,fcanno$GeneID),],group=samples$group,samples = samples[,-5])
+colnames(raw_count)<-samples$sample
+#scoring
+print(paste0("Scoring",Projectno))
+  rtable<-rscore(pr_genelist[[1]],pr_genelist[[2]],data=raw_count$counts,gene=raw_count$genes$gene_name,sample=raw_count$samples$sample)
+  rtable_early<-rscore(pr_genelist[[3]],pr_genelist[[5]],data=raw_count$counts,gene=raw_count$genes$gene_name,sample=raw_count$samples$sample)
+  rtable_late<-rscore(pr_genelist[[4]],pr_genelist[[6]],data=raw_count$counts,gene=raw_count$genes$gene_name,sample=raw_count$samples$sample)
+  rtable_all<-merge(rtable,rtable_early,by="sample")
+  rtable_all<-merge(rtable_all,rtable_late,by="sample")
+  names(rtable_all)[2:4]<-c("score","score_early","score_late")
+  print("Writing table")
+  write.csv(rtable_all,file=paste0(tf,"/5_Rscore",Projectno,".csv"))
+}
+}
+```
+
+
+```{r,eval=F}
+#merge all scores
+rscore<-data.frame()
+for(i in project){
+  rscore<-rbind(rscore,read.csv(paste0(tf,"/5_Rscore",i,".csv")))
+}
+rscore<-rscore[,-1]
+names(rscore)[2:4]<-c("score","score_early","score_late")
+if(output=="T"){write.csv(rscore,file=paste0(tf,"/5_Rscoreall.csv"))}
+```
+
+### plot
+```{r}
+rscore<-read.csv(file=paste0(tf,"/5_Rscoreall.csv"))[,-1]
+rscore<-merge(rscore,samples,by="sample")
+r<-rscore[,c(1:5,10,13)]
+r1<-reshape2::melt(r,id.vars=c("sample","time","group2","project"))
+names(r1)[5:6]<-c("Score.type","Score")
+```
+
+```{r}
+#subset(r1,Score.type=="score")
+ggplot(r1,aes(x=time,y=Score,group=Score.type))+
+  geom_smooth(aes(color=Score.type),se=F)+
+  geom_point(aes(color=Score.type))+
+  annotate("text",  x=Inf, y = Inf, label = paste0("Cutoff = ",cutoff,"h\n FDR < ",t), vjust=1, hjust=1)+
+  scale_color_manual(values=c("#999999", "#E69F00", "#56B4E9"))+
+  theme_classic()
+if(output=="T"){graph2ppt(file=paste0(ff,"/5.1_rscore.pptx"),width=6,height=4.2)}
+```
+
+## test signature
+```{r}
+for(t in t_test){
+  print(paste0("fdr<",t))
+  #genelist
+  pr_genelist<-list(up=rownames(pr_up)[which(pr_up$fdr<t)],
+                  down=rownames(pr_down)[which(pr_down$fdr<t)],
+                  upearly=rownames(pr_up_short)[which(pr_up_short$fdr<t)],
+                  uplate=rownames(pr_up_long)[which(pr_up_long$fdr<t)],
+                  downearly=rownames(pr_down_short)[which(pr_down_short$fdr<t)],
+                  downlate=rownames(pr_down_long)[which(pr_down_long$fdr<t)]
+                  )
+for(i in 1:length(pr_genelist)){
+  print(length(pr_genelist[[i]]))
+  pr_genelist[[i]]<-delist$gene_name[match(pr_genelist[[i]],delist$GeneID)]
+}
+  #scoring
+  rscore.int(project,samples,pr_genelist,fcanno)
+  r_score<-data.frame()
+for(i in project){
+  r_score<-rbind(r_score,read.csv(paste0(tf,"/5_Rscore",i,".csv"))[,-1])
+}
+names(r_score)[2:4]<-c("score","score_early","score_late")
+write.csv(r_score,file=paste0(tf,"/5_Rscoreall_",cutoff,"h_fdr",t,".csv"))
+r_score<-merge(r_score,samples,by="sample")
+r<-r_score[,c(1:5,10,13)]
+r1<-reshape2::melt(r,id.vars=c("sample","time","group2","project"))
+names(r1)[5:6]<-c("Score.type","Score")
+
+p<-ggplot(r1,aes(x=time,y=Score,group=Score.type))+
+  geom_smooth(aes(color=Score.type),se=F)+
+  geom_point(aes(color=Score.type))+
+  annotate("text",  x=Inf, y = Inf, label = paste0("Cutoff = ",cutoff,"h\n FDR < ",t), vjust=1, hjust=1)+
+  scale_color_manual(values=c("#999999", "#E69F00", "#56B4E9"))+
+  theme_classic()
+graph2ppt(p,file=paste0(ff,"/5.1_rscore_",cutoff,"h_fdr",t,".pptx"),width=6,height=4.2)
+print("Figure saved")
+}
+
+
+```
+
+## test de genes
+```{r}
+rscore.intDE<-function(project,sample.tab,sigup,sigdown,fcanno){
+  for(Projectno in project){
+  #load sample info
+  print(Projectno)
+  samples<-sample.tab[which(sample.tab[,1]==Projectno),]
+  fc<-read.table(paste0(wd,"/",Projectno,".txt"),header = TRUE)
+  strsplit(names(fc),"SRR[0-9]*[.]")
+  for(i in 1:length(names(fc))){
+    x<-strsplit(names(fc)[i],"aligned_star.")[[1]][2]
+    x<-unlist(strsplit(x,".SRR")[[1]][1])
+    if(grepl("SRR",x)==T){names(fc)[i]<-x}
+  }
+  names(fc)[1]<-"GeneID"
+  x<-fc[,match(samples$sra,names(fc))]
+  fc[,7:ncol(fc)]<-x
+  names(fc)[7:ncol(fc)]<-samples$sra
+  raw_count <- DGEList(counts=fc[,7:ncol(fc)], genes=fcanno[match(fc$GeneID,fcanno$GeneID),],group=samples$time,samples = samples[,-5])
+colnames(raw_count)<-samples$sample
+#scoring
+print(paste0("Scoring",Projectno))
+rtable_all=data.frame(sample=samples$sample)
+for(j in 1:length(sigup)){
+  rtable<-rscore(sigup[[j]]$gene_name,sigdown[[j]]$gene_name,data=raw_count$counts,gene=raw_count$genes$gene_name,sample=raw_count$samples$sample)
+  rtable_all<-merge(rtable_all,rtable,by="sample")
+}
+  print("Writing table")
+  names(rtable_all)<-c("sample",names(sigup))
+  write.csv(rtable_all,file=paste0(tf,"/5_Rscore_DE",Projectno,".csv"))
+}
+}
+```
+### loading
+```{r}
+#make genelist
+trend=c(2)
+delist<-data.frame()
+for(x in 1:11){
+  print(x)
+  if(x%in%trend){
+    y<-read.csv(paste0(tf,"/2_DEgenelist",x,".csv"))[-16]
+    print(colnames(y)[16])}else{y<-read.csv(paste0(tf,"/2_DEgenelist",x,".csv"))}
+  y$project<-x
+  delist<-rbind(delist,y)
+}
+
+deup<-subset(delist, t>=0)
+dedown<-subset(delist, t<0)
+```
+
+```{r}
+#list
+DElist <- list()
+for(i in project1){
+  DElist<-append(DElist,list(unique(delist[which(delist$project==i),])))
+}
+names(DElist)<-paste0("Project",project1)
+
+for (i in project2) {
+  y<-subset(delist,project==i)
+  t1<-unique(delist$Comparison[which(delist$project==i)])[1]
+  t2<-unique(delist$Comparison[which(delist$project==i)])[2]
+  DElist<-append(DElist,list(unique(y[which(y$Comparison==t1),])))
+  DElist<-append(DElist,list(unique(y[which(y$Comparison==t2),])))
+  names(DElist)
+}
+names(DElist)[(length(project1)+1):length(DElist)]<-paste0(rep(paste0("Project",project2),each=2),rep(c("-t1","-t2"),time=length(project2)))
+
+#up and down list
+DEup<-list()
+for(i in 1:length(DElist)){
+  x<-subset(DElist[[i]],logFC>0)
+  DEup<-append(DEup,list(x[order(x$t,decreasing = T),]))
+}
+names(DEup)<-names(DElist)
+
+#down
+DEdown<-list()
+for(i in 1:length(DElist)){
+  x<-subset(DElist[[i]],logFC< 0)
+  DEdown<-append(DEdown,list(x[order(x$t,decreasing = F),]))
+}
+names(DEdown)<-names(DElist)
+```
+
+### scoring
+```{r,warning=FALSE}
+#scoring
+rscore.intDE(project,samples,DEup,DEdown,fcanno)
+```
+
+### plotDE
+```{r}
+rs.de<-data.frame()
+for(Projectno in project){
+  x<-read.csv(file=paste0(tf,"/5_Rscore_DE",Projectno,".csv"))[,-1]
+  #x$project<-Projectno
+  rs.de<-rbind(rs.de,x)
+}
+rs.de$time<-samples$time[match(rs.de$sample,samples$sample)]
+x<-c(9,1,11,2:4,10,5,6,13,12,7,8,14)+1
+rs.de1<-rs.de[,c(1,x,16)]
+```
+
+```{r}
+r1<-reshape2::melt(rs.de1,id.vars=c("sample","time"))
+names(r1)[3:4]<-c("Score.type","Score")
+```
+
+```{r}
+#library(wesanderson)
+colourCount = length(DEup)
+getPalette = colorRampPalette(brewer.pal(9, "PiYG"))
+
+ggplot(r1,aes(x=time,y=Score,group=Score.type))+
+  geom_smooth(aes(color=Score.type),se=F,size=1.1)+
+  geom_point(aes(color=Score.type),size=0.8)+
+  labs(x = "TNF treatment time(hour)",
+       y="Rank scores of DEGs",
+       colour="DEGs")+
+  theme_classic()+
+  theme(axis.text = element_text(size = 12),
+        axis.title=element_text(size=15),
+        legend.text = element_text(size = 10)) +
+  scale_color_manual(values=getPalette(colourCount))
+  
+if(output=="T"){graph2ppt(file=paste0(ff,"/5.1_rscoreDE.pptx"),width=6,height=4.2)}
+```
+
+# 2 ssGSEA
+
+```{r}
+
+```
+
+

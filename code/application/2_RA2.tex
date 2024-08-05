@@ -1,0 +1,550 @@
+% Options for packages loaded elsewhere
+\PassOptionsToPackage{unicode}{hyperref}
+\PassOptionsToPackage{hyphens}{url}
+%
+\documentclass[
+]{article}
+\usepackage{amsmath,amssymb}
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage{textcomp} % provide euro and other symbols
+\else % if luatex or xetex
+  \usepackage{unicode-math} % this also loads fontspec
+  \defaultfontfeatures{Scale=MatchLowercase}
+  \defaultfontfeatures[\rmfamily]{Ligatures=TeX,Scale=1}
+\fi
+\usepackage{lmodern}
+\ifPDFTeX\else
+  % xetex/luatex font selection
+\fi
+% Use upquote if available, for straight quotes in verbatim environments
+\IfFileExists{upquote.sty}{\usepackage{upquote}}{}
+\IfFileExists{microtype.sty}{% use microtype if available
+  \usepackage[]{microtype}
+  \UseMicrotypeSet[protrusion]{basicmath} % disable protrusion for tt fonts
+}{}
+\makeatletter
+\@ifundefined{KOMAClassName}{% if non-KOMA class
+  \IfFileExists{parskip.sty}{%
+    \usepackage{parskip}
+  }{% else
+    \setlength{\parindent}{0pt}
+    \setlength{\parskip}{6pt plus 2pt minus 1pt}}
+}{% if KOMA class
+  \KOMAoptions{parskip=half}}
+\makeatother
+\usepackage{xcolor}
+\usepackage[margin=1in]{geometry}
+\usepackage{color}
+\usepackage{fancyvrb}
+\newcommand{\VerbBar}{|}
+\newcommand{\VERB}{\Verb[commandchars=\\\{\}]}
+\DefineVerbatimEnvironment{Highlighting}{Verbatim}{commandchars=\\\{\}}
+% Add ',fontsize=\small' for more characters per line
+\usepackage{framed}
+\definecolor{shadecolor}{RGB}{248,248,248}
+\newenvironment{Shaded}{\begin{snugshade}}{\end{snugshade}}
+\newcommand{\AlertTok}[1]{\textcolor[rgb]{0.94,0.16,0.16}{#1}}
+\newcommand{\AnnotationTok}[1]{\textcolor[rgb]{0.56,0.35,0.01}{\textbf{\textit{#1}}}}
+\newcommand{\AttributeTok}[1]{\textcolor[rgb]{0.13,0.29,0.53}{#1}}
+\newcommand{\BaseNTok}[1]{\textcolor[rgb]{0.00,0.00,0.81}{#1}}
+\newcommand{\BuiltInTok}[1]{#1}
+\newcommand{\CharTok}[1]{\textcolor[rgb]{0.31,0.60,0.02}{#1}}
+\newcommand{\CommentTok}[1]{\textcolor[rgb]{0.56,0.35,0.01}{\textit{#1}}}
+\newcommand{\CommentVarTok}[1]{\textcolor[rgb]{0.56,0.35,0.01}{\textbf{\textit{#1}}}}
+\newcommand{\ConstantTok}[1]{\textcolor[rgb]{0.56,0.35,0.01}{#1}}
+\newcommand{\ControlFlowTok}[1]{\textcolor[rgb]{0.13,0.29,0.53}{\textbf{#1}}}
+\newcommand{\DataTypeTok}[1]{\textcolor[rgb]{0.13,0.29,0.53}{#1}}
+\newcommand{\DecValTok}[1]{\textcolor[rgb]{0.00,0.00,0.81}{#1}}
+\newcommand{\DocumentationTok}[1]{\textcolor[rgb]{0.56,0.35,0.01}{\textbf{\textit{#1}}}}
+\newcommand{\ErrorTok}[1]{\textcolor[rgb]{0.64,0.00,0.00}{\textbf{#1}}}
+\newcommand{\ExtensionTok}[1]{#1}
+\newcommand{\FloatTok}[1]{\textcolor[rgb]{0.00,0.00,0.81}{#1}}
+\newcommand{\FunctionTok}[1]{\textcolor[rgb]{0.13,0.29,0.53}{\textbf{#1}}}
+\newcommand{\ImportTok}[1]{#1}
+\newcommand{\InformationTok}[1]{\textcolor[rgb]{0.56,0.35,0.01}{\textbf{\textit{#1}}}}
+\newcommand{\KeywordTok}[1]{\textcolor[rgb]{0.13,0.29,0.53}{\textbf{#1}}}
+\newcommand{\NormalTok}[1]{#1}
+\newcommand{\OperatorTok}[1]{\textcolor[rgb]{0.81,0.36,0.00}{\textbf{#1}}}
+\newcommand{\OtherTok}[1]{\textcolor[rgb]{0.56,0.35,0.01}{#1}}
+\newcommand{\PreprocessorTok}[1]{\textcolor[rgb]{0.56,0.35,0.01}{\textit{#1}}}
+\newcommand{\RegionMarkerTok}[1]{#1}
+\newcommand{\SpecialCharTok}[1]{\textcolor[rgb]{0.81,0.36,0.00}{\textbf{#1}}}
+\newcommand{\SpecialStringTok}[1]{\textcolor[rgb]{0.31,0.60,0.02}{#1}}
+\newcommand{\StringTok}[1]{\textcolor[rgb]{0.31,0.60,0.02}{#1}}
+\newcommand{\VariableTok}[1]{\textcolor[rgb]{0.00,0.00,0.00}{#1}}
+\newcommand{\VerbatimStringTok}[1]{\textcolor[rgb]{0.31,0.60,0.02}{#1}}
+\newcommand{\WarningTok}[1]{\textcolor[rgb]{0.56,0.35,0.01}{\textbf{\textit{#1}}}}
+\usepackage{graphicx}
+\makeatletter
+\def\maxwidth{\ifdim\Gin@nat@width>\linewidth\linewidth\else\Gin@nat@width\fi}
+\def\maxheight{\ifdim\Gin@nat@height>\textheight\textheight\else\Gin@nat@height\fi}
+\makeatother
+% Scale images if necessary, so that they will not overflow the page
+% margins by default, and it is still possible to overwrite the defaults
+% using explicit options in \includegraphics[width, height, ...]{}
+\setkeys{Gin}{width=\maxwidth,height=\maxheight,keepaspectratio}
+% Set default figure placement to htbp
+\makeatletter
+\def\fps@figure{htbp}
+\makeatother
+\setlength{\emergencystretch}{3em} % prevent overfull lines
+\providecommand{\tightlist}{%
+  \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\setcounter{secnumdepth}{-\maxdimen} % remove section numbering
+\ifLuaTeX
+  \usepackage{selnolig}  % disable illegal ligatures
+\fi
+\usepackage{bookmark}
+\IfFileExists{xurl.sty}{\usepackage{xurl}}{} % add URL line breaks if available
+\urlstyle{same}
+\hypersetup{
+  pdftitle={R Notebook},
+  hidelinks,
+  pdfcreator={LaTeX via pandoc}}
+
+\title{R Notebook}
+\author{}
+\date{\vspace{-2.5em}}
+
+\begin{document}
+\maketitle
+
+\section{library}\label{library}
+
+\section{singscore}\label{singscore}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\NormalTok{count}\OtherTok{\textless{}{-}}\FunctionTok{read.csv}\NormalTok{(}\FunctionTok{paste0}\NormalTok{(wd,}\StringTok{"/rna.csv"}\NormalTok{))}
+\NormalTok{gene}\OtherTok{\textless{}{-}}\NormalTok{count[,}\DecValTok{1}\NormalTok{]}
+\NormalTok{count}\OtherTok{\textless{}{-}}\NormalTok{count[,}\SpecialCharTok{{-}}\DecValTok{1}\NormalTok{]}
+\FunctionTok{rownames}\NormalTok{(count)}\OtherTok{\textless{}{-}}\FunctionTok{make.names}\NormalTok{(gene,}\AttributeTok{unique=}\NormalTok{T)}
+
+\NormalTok{samples}\OtherTok{\textless{}{-}}\FunctionTok{read.csv}\NormalTok{(}\FunctionTok{paste0}\NormalTok{(wd,}\StringTok{"/Sample\_info.csv"}\NormalTok{))}
+
+\FunctionTok{load}\NormalTok{(}\FunctionTok{paste0}\NormalTok{(wd,}\StringTok{"/../../../signature/3signature\_1.RData"}\NormalTok{))}
+\FunctionTok{load}\NormalTok{(}\FunctionTok{paste0}\NormalTok{(wd,}\StringTok{"/../../../signature/DEsigup.RData"}\NormalTok{))}
+\FunctionTok{load}\NormalTok{(}\FunctionTok{paste0}\NormalTok{(wd,}\StringTok{"/../../../signature/DEsigdown.RData"}\NormalTok{))}
+\NormalTok{sig1}\OtherTok{=}\NormalTok{pr2}\SpecialCharTok{$}\NormalTok{DEup}
+\NormalTok{sig2}\OtherTok{=}\NormalTok{pr2}\SpecialCharTok{$}\NormalTok{DEdown}
+\NormalTok{sig1}\OtherTok{=}\NormalTok{DESigup[[}\DecValTok{15}\NormalTok{]] }\CommentTok{\#\textgreater{}=14 freq}
+\FunctionTok{rm}\NormalTok{(sig2)}
+\CommentTok{\# gs\textless{}{-}msigdbr(species = "human", category = "H")}
+\CommentTok{\# sig1\textless{}{-}unique(gs$gene\_symbol[which(gs$gs\_name=="HALLMARK\_TNFA\_SIGNALING\_VIA\_NFKB")])}
+\CommentTok{\# rm(sig2)}
+\NormalTok{tab}\OtherTok{\textless{}{-}}\FunctionTok{data.frame}\NormalTok{(}\AttributeTok{id=}\NormalTok{samples}\SpecialCharTok{$}\NormalTok{sample,}\AttributeTok{tnfscore=}\StringTok{""}\NormalTok{)}
+\NormalTok{exp}\OtherTok{\textless{}{-}}\NormalTok{count}
+\NormalTok{exp[}\DecValTok{1}\SpecialCharTok{:}\DecValTok{5}\NormalTok{,}\DecValTok{1}\SpecialCharTok{:}\DecValTok{5}\NormalTok{]}
+\end{Highlighting}
+\end{Shaded}
+
+\begin{verbatim}
+##                Aa1      Aa10       Aa2         Aa3         Aa4
+## A1BG     0.1803309 0.4977234 0.2773671 0.151231469 0.068385799
+## A1BG_AS1 0.8749075 3.4550122 1.5527258 0.931268006 0.995357517
+## A1CF     0.0000000 0.0000000 0.0000000 0.007293702 0.006596321
+## A2M      0.2059829 2.0637428 0.2534579 0.285027646 0.281209053
+## A2M_AS1  3.9903197 5.4588675 2.6684838 4.364887470 2.368525434
+\end{verbatim}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\NormalTok{meta}\OtherTok{\textless{}{-}}\NormalTok{samples}
+
+\CommentTok{\# RA feature. RA score}
+\NormalTok{feature}\OtherTok{\textless{}{-}}\FunctionTok{read.csv}\NormalTok{(}\FunctionTok{paste0}\NormalTok{(wd,}\StringTok{"/../RAfeature.csv"}\NormalTok{),}\AttributeTok{header =}\NormalTok{ T)}
+\NormalTok{f2}\OtherTok{\textless{}{-}}\FunctionTok{subset}\NormalTok{(feature,T.test.RA.HC.\_adj.P.Val}\SpecialCharTok{\textless{}}\FloatTok{0.0005}\NormalTok{)}
+\NormalTok{f2}\SpecialCharTok{$}\NormalTok{Name}\OtherTok{\textless{}{-}}\FunctionTok{unlist}\NormalTok{(}\FunctionTok{lapply}\NormalTok{(f2}\SpecialCharTok{$}\NormalTok{Name,}\ControlFlowTok{function}\NormalTok{(x)\{}\FunctionTok{strsplit}\NormalTok{(x,}\StringTok{":"}\NormalTok{)[[}\DecValTok{1}\NormalTok{]][}\DecValTok{2}\NormalTok{]\}))}
+\NormalTok{sig3}\OtherTok{\textless{}{-}}\FunctionTok{unique}\NormalTok{(f2}\SpecialCharTok{$}\NormalTok{Name[}\FunctionTok{which}\NormalTok{(f2}\SpecialCharTok{$}\NormalTok{T.test.RA.HC.\_t}\SpecialCharTok{\textgreater{}}\DecValTok{0}\NormalTok{)]) }\CommentTok{\#3325}
+\NormalTok{sig4}\OtherTok{\textless{}{-}}\FunctionTok{unique}\NormalTok{(f2}\SpecialCharTok{$}\NormalTok{Name[}\FunctionTok{which}\NormalTok{(f2}\SpecialCharTok{$}\NormalTok{T.test.RA.HC.\_t}\SpecialCharTok{\textless{}}\DecValTok{0}\NormalTok{)]) }\CommentTok{\#3127}
+\FunctionTok{length}\NormalTok{(sig3) }\CommentTok{\#3252}
+\end{Highlighting}
+\end{Shaded}
+
+\begin{verbatim}
+## [1] 1187
+\end{verbatim}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\FunctionTok{length}\NormalTok{(sig4) }\CommentTok{\#2979}
+\end{Highlighting}
+\end{Shaded}
+
+\begin{verbatim}
+## [1] 980
+\end{verbatim}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\NormalTok{x}\OtherTok{\textless{}{-}}\NormalTok{exp}
+\NormalTok{rankData }\OtherTok{\textless{}{-}} \FunctionTok{rankGenes}\NormalTok{(x)}
+\ControlFlowTok{if}\NormalTok{(}\FunctionTok{exists}\NormalTok{(}\StringTok{"sig2"}\NormalTok{)}\SpecialCharTok{==}\NormalTok{T)\{}
+\NormalTok{  scoredf }\OtherTok{\textless{}{-}} \FunctionTok{simpleScore}\NormalTok{(rankData, }\AttributeTok{upSet =}\NormalTok{ sig1,}\AttributeTok{downSet =}\NormalTok{ sig2)}
+\NormalTok{scoredf}
+\FunctionTok{plotRankDensity}\NormalTok{(rankData[,}\DecValTok{2}\NormalTok{,}\AttributeTok{drop =} \ConstantTok{FALSE}\NormalTok{], }\AttributeTok{upSet =}\NormalTok{ sig1, }
+                \AttributeTok{downSet =}\NormalTok{ sig2, }\AttributeTok{isInteractive =} \ConstantTok{FALSE}\NormalTok{)}
+\NormalTok{\}}\ControlFlowTok{else}\NormalTok{\{}
+\NormalTok{  scoredf }\OtherTok{\textless{}{-}} \FunctionTok{simpleScore}\NormalTok{(rankData, }\AttributeTok{upSet =}\NormalTok{ sig1)}
+\FunctionTok{plotRankDensity}\NormalTok{(rankData[,}\DecValTok{2}\NormalTok{,}\AttributeTok{drop =} \ConstantTok{FALSE}\NormalTok{], }\AttributeTok{upSet =}\NormalTok{ sig1,}\AttributeTok{isInteractive =} \ConstantTok{FALSE}\NormalTok{)}
+\NormalTok{\}}
+\end{Highlighting}
+\end{Shaded}
+
+\begin{verbatim}
+## Warning: The dot-dot notation (`..density..`) was deprecated in ggplot2 3.4.0.
+## i Please use `after_stat(density)` instead.
+## i The deprecated feature was likely used in the singscore package.
+##   Please report the issue at
+##   <https://github.com/DavisLaboratory/singscore/issues>.
+## This warning is displayed once every 8 hours.
+## Call `lifecycle::last_lifecycle_warnings()` to see where this warning was
+## generated.
+\end{verbatim}
+
+\begin{verbatim}
+## Warning in geom_segment(aes(y = ymap[upDown], xend = Ranks, yend =
+## yendmap[upDown], : Ignoring unknown aesthetics: text
+\end{verbatim}
+
+\includegraphics{2_RA2_files/figure-latex/unnamed-chunk-3-1.pdf}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\NormalTok{scoredf1 }\OtherTok{\textless{}{-}} \FunctionTok{simpleScore}\NormalTok{(rankData, }\AttributeTok{upSet =}\NormalTok{ sig3,}\AttributeTok{downSet =}\NormalTok{ sig4)}
+\end{Highlighting}
+\end{Shaded}
+
+\begin{verbatim}
+## Warning in checkGenes(upSet, rownames(rankData)): 65 genes missing: OSER1-AS1,
+## LOC100419583, IL10RB-AS1, LYRM5, SELT, LOC101927451, SQRDL, LINC00152,
+## RARA-AS1, LOC645513, LOC101927974, LOC102723779, TOPORS-AS1, LOC101927830, FYB,
+## LOC102724965, LOC105374985, LOC101928429, C15orf57, COX7BP1, LOC101929243,
+## LINC00493, WAPAL, FAM26F, C4orf27, LOC105373098, CARD8-AS1, ANKRD32,
+## DNAJC3-AS1, MARCH7, C11orf57, LRRC75A-AS1, RPS17P5, KIAA1033, KIAA0101, AGPAT9,
+## C7orf60, TMEM55A, FCGR2C, ZEB1-AS1, NUP50-AS1, HDGFRP3, CXorf23, VAMP7,
+## TMEM261, FAM175A, C11orf73, MARCH5, HIATL1, ID2-AS1, MARC1, C10orf32, RPL7P52,
+## LOC105373097, C4orf32, ERO1LB, MARCH1, PTENP1-AS, GMDS-AS1, C14orf142, TCEB1,
+## LOC102724532, FAM188A, SGOL2, FAM92A1
+\end{verbatim}
+
+\begin{verbatim}
+## Warning in checkGenes(downSet, rownames(rankData)): 62 genes missing: PDDC1,
+## KIAA0195, SEPT9, LOC102724002, FAM134C, STAG3L1, HLA-DRB1, LINC01237,
+## LOC100130872, LDOC1L, P2RY8, TVP23C-CDRT4, GCN1L1, LOC100130207, SND1-IT1,
+## WBSCR22, CD99, SLC25A25-AS1, VPRBP, SGK223, KIAA0754, RUNX1-IT1, NSUN5P2,
+## IKBKAP, C22orf29, ADCK3, NUTM2B-AS1, BZRAP1-AS1, CIRH1A, NSUN5P1, LOC105371029,
+## SNHG16, TRAC, ND2, CECR1, LOC105372595, LOC102723919, TNRC6C-AS1, TRG-AS1,
+## CCDC101, CLUHP3, FAIM3, IPO5P1, C5orf28, MGC57346, C14orf1, GNB2L1, GOLGA2P5,
+## LOC728554, TP73-AS1, PCNXL2, NSG1, MARCH9, TMEM147-AS1, CRIPAK, RRN3P3, PROSC,
+## KIAA2018, ND5, MMP25-AS1, LOC100131564, LOC101926967
+\end{verbatim}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\CommentTok{\# Sample annotations}
+\FunctionTok{plotDispersion}\NormalTok{(scoredf,}\AttributeTok{annot =}\NormalTok{ meta}\SpecialCharTok{$}\NormalTok{group,}\AttributeTok{isInteractive =} \ConstantTok{FALSE}\NormalTok{)}
+\end{Highlighting}
+\end{Shaded}
+
+\includegraphics{2_RA2_files/figure-latex/unnamed-chunk-3-2.pdf}
+
+\subsection{Target gene vs signature}\label{target-gene-vs-signature}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\FunctionTok{rownames}\NormalTok{(exp)[}\FunctionTok{grep}\NormalTok{(}\StringTok{"\^{}TNF$"}\NormalTok{,}\FunctionTok{rownames}\NormalTok{(exp))]}
+\NormalTok{tab}\OtherTok{\textless{}{-}}\FunctionTok{data.frame}\NormalTok{(}\AttributeTok{TNFexp=}\FunctionTok{as.numeric}\NormalTok{(exp[}\FunctionTok{which}\NormalTok{(}\FunctionTok{rownames}\NormalTok{(exp)}\SpecialCharTok{\%in\%}\FunctionTok{c}\NormalTok{(}\StringTok{"TNF"}\NormalTok{,}\StringTok{"TNFA"}\NormalTok{,}\StringTok{"TNLG1F"}\NormalTok{,}\StringTok{"TNFSF2"}\NormalTok{)),]),}\AttributeTok{Score=}\NormalTok{scoredf}\SpecialCharTok{$}\NormalTok{TotalScore,}\AttributeTok{Group=}\NormalTok{meta}\SpecialCharTok{$}\NormalTok{group)}
+\FunctionTok{ggplot}\NormalTok{(tab,}\FunctionTok{aes}\NormalTok{(}\AttributeTok{x=}\NormalTok{TNFexp,}\AttributeTok{y=}\NormalTok{Score,}\AttributeTok{color=}\NormalTok{Group))}\SpecialCharTok{+}
+  \FunctionTok{geom\_point}\NormalTok{()}\SpecialCharTok{+}
+  \FunctionTok{theme\_classic}\NormalTok{()  }
+\end{Highlighting}
+\end{Shaded}
+
+\section{score+group}\label{scoregroup}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\CommentTok{\#http://www.sthda.com/english/articles/24{-}ggpubr{-}publication{-}ready{-}plots/}
+\NormalTok{samples}\SpecialCharTok{$}\NormalTok{tnfscore}\OtherTok{\textless{}{-}}\NormalTok{scoredf}\SpecialCharTok{$}\NormalTok{TotalScore}
+\NormalTok{samples}\SpecialCharTok{$}\NormalTok{rascore}\OtherTok{\textless{}{-}}\NormalTok{scoredf1}\SpecialCharTok{$}\NormalTok{TotalScore}
+\NormalTok{samples}\SpecialCharTok{$}\NormalTok{time}\OtherTok{\textless{}{-}}\FunctionTok{as.factor}\NormalTok{(samples}\SpecialCharTok{$}\NormalTok{time)}
+\NormalTok{samples}\SpecialCharTok{$}\NormalTok{group1}\OtherTok{\textless{}{-}}\FunctionTok{paste}\NormalTok{(samples}\SpecialCharTok{$}\NormalTok{group,samples}\SpecialCharTok{$}\NormalTok{time,}\AttributeTok{sep=}\StringTok{"\_"}\NormalTok{)}
+\NormalTok{samples}\SpecialCharTok{$}\NormalTok{group2}\OtherTok{\textless{}{-}}\FunctionTok{paste}\NormalTok{(samples}\SpecialCharTok{$}\NormalTok{treat,samples}\SpecialCharTok{$}\NormalTok{time,}\AttributeTok{sep=}\StringTok{"\_"}\NormalTok{)}
+\NormalTok{base1}\OtherTok{\textless{}{-}}\FunctionTok{mean}\NormalTok{(samples}\SpecialCharTok{$}\NormalTok{tnfscore[}\FunctionTok{which}\NormalTok{(samples}\SpecialCharTok{$}\NormalTok{group1}\SpecialCharTok{==}\StringTok{"Healthy\_0month"}\NormalTok{)])}
+\NormalTok{base2}\OtherTok{\textless{}{-}}\FunctionTok{mean}\NormalTok{(samples}\SpecialCharTok{$}\NormalTok{tnfscore[}\FunctionTok{which}\NormalTok{(samples}\SpecialCharTok{$}\NormalTok{group1}\SpecialCharTok{==}\StringTok{"Healthy\_3month"}\NormalTok{)])}
+
+\NormalTok{samples}\SpecialCharTok{$}\NormalTok{scorediff}\OtherTok{\textless{}{-}}\DecValTok{0}
+\NormalTok{samples}\SpecialCharTok{$}\NormalTok{scorediff[}\FunctionTok{which}\NormalTok{(samples}\SpecialCharTok{$}\NormalTok{time}\SpecialCharTok{==}\StringTok{"0month"}\NormalTok{)]}\OtherTok{\textless{}{-}}\NormalTok{samples}\SpecialCharTok{$}\NormalTok{tnfscore[}\FunctionTok{which}\NormalTok{(samples}\SpecialCharTok{$}\NormalTok{time}\SpecialCharTok{==}\StringTok{"0month"}\NormalTok{)]}\SpecialCharTok{{-}}\NormalTok{base1}
+\NormalTok{samples}\SpecialCharTok{$}\NormalTok{scorediff[}\FunctionTok{which}\NormalTok{(samples}\SpecialCharTok{$}\NormalTok{time}\SpecialCharTok{==}\StringTok{"3month"}\NormalTok{)]}\OtherTok{\textless{}{-}}\NormalTok{samples}\SpecialCharTok{$}\NormalTok{tnfscore[}\FunctionTok{which}\NormalTok{(samples}\SpecialCharTok{$}\NormalTok{time}\SpecialCharTok{==}\StringTok{"3month"}\NormalTok{)]}\SpecialCharTok{{-}}\NormalTok{base2}
+
+\NormalTok{samples}\SpecialCharTok{$}\NormalTok{patientdiff}\OtherTok{\textless{}{-}}\DecValTok{0}
+\ControlFlowTok{for}\NormalTok{(i }\ControlFlowTok{in} \DecValTok{1}\SpecialCharTok{:}\FunctionTok{length}\NormalTok{(}\FunctionTok{unique}\NormalTok{(samples}\SpecialCharTok{$}\NormalTok{patient)))\{}
+\NormalTok{  p}\OtherTok{\textless{}{-}}\FunctionTok{unique}\NormalTok{(samples}\SpecialCharTok{$}\NormalTok{patient)[i]}
+\NormalTok{  s}\OtherTok{\textless{}{-}}\NormalTok{samples}\SpecialCharTok{$}\NormalTok{scorediff[}\FunctionTok{which}\NormalTok{(samples}\SpecialCharTok{$}\NormalTok{patient}\SpecialCharTok{==}\NormalTok{p)]}
+\NormalTok{  samples}\SpecialCharTok{$}\NormalTok{patientdiff[}\FunctionTok{which}\NormalTok{(samples}\SpecialCharTok{$}\NormalTok{patient}\SpecialCharTok{==}\NormalTok{p)[}\DecValTok{2}\NormalTok{]]}\OtherTok{\textless{}{-}}\NormalTok{s[}\DecValTok{2}\NormalTok{]}\SpecialCharTok{{-}}\NormalTok{s[}\DecValTok{1}\NormalTok{]}
+\NormalTok{\}}
+
+\NormalTok{samples}\SpecialCharTok{$}\NormalTok{patientdiffra}\OtherTok{\textless{}{-}}\DecValTok{0}
+\ControlFlowTok{for}\NormalTok{(i }\ControlFlowTok{in} \DecValTok{1}\SpecialCharTok{:}\FunctionTok{length}\NormalTok{(}\FunctionTok{unique}\NormalTok{(samples}\SpecialCharTok{$}\NormalTok{patient)))\{}
+\NormalTok{  p}\OtherTok{\textless{}{-}}\FunctionTok{unique}\NormalTok{(samples}\SpecialCharTok{$}\NormalTok{patient)[i]}
+\NormalTok{  s}\OtherTok{\textless{}{-}}\NormalTok{samples}\SpecialCharTok{$}\NormalTok{rascore[}\FunctionTok{which}\NormalTok{(samples}\SpecialCharTok{$}\NormalTok{patient}\SpecialCharTok{==}\NormalTok{p)]}
+\NormalTok{  samples}\SpecialCharTok{$}\NormalTok{patientdiffra[}\FunctionTok{which}\NormalTok{(samples}\SpecialCharTok{$}\NormalTok{patient}\SpecialCharTok{==}\NormalTok{p)[}\DecValTok{2}\NormalTok{]]}\OtherTok{\textless{}{-}}\NormalTok{s[}\DecValTok{2}\NormalTok{]}\SpecialCharTok{{-}}\NormalTok{s[}\DecValTok{1}\NormalTok{]}
+\NormalTok{\}}
+\end{Highlighting}
+\end{Shaded}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\FunctionTok{ggplot}\NormalTok{(samples,}\FunctionTok{aes}\NormalTok{(}\AttributeTok{x=}\NormalTok{time,}\AttributeTok{y=}\NormalTok{tnfscore))}\SpecialCharTok{+}
+  \FunctionTok{geom\_violin}\NormalTok{(}\FunctionTok{aes}\NormalTok{(}\AttributeTok{fill =}\NormalTok{ time), }\AttributeTok{trim =} \ConstantTok{FALSE}\NormalTok{) }\SpecialCharTok{+} 
+  \FunctionTok{geom\_boxplot}\NormalTok{(}\AttributeTok{width=}\FloatTok{0.1}\NormalTok{, }\AttributeTok{fill=}\StringTok{"white"}\NormalTok{)}\SpecialCharTok{+}
+  \CommentTok{\#labs(title="Plot of length  by dose",x="Dose (mg)", y = "Length")+}
+  \FunctionTok{theme\_classic}\NormalTok{()}\SpecialCharTok{+}
+  \CommentTok{\#xlim("Pre","Post")+}
+  \FunctionTok{labs}\NormalTok{(}\AttributeTok{x=}\StringTok{"Time point"}\NormalTok{,}\AttributeTok{y=}\StringTok{"TNF score"}\NormalTok{)}\SpecialCharTok{+}
+  \FunctionTok{scale\_fill\_manual}\NormalTok{(}\AttributeTok{values=}\FunctionTok{c}\NormalTok{(}\StringTok{"\#fff2fb"}\NormalTok{,}\StringTok{"\#ffa8ae"}\NormalTok{))}
+\end{Highlighting}
+\end{Shaded}
+
+\includegraphics{2_RA2_files/figure-latex/unnamed-chunk-6-1.pdf}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\ControlFlowTok{if}\NormalTok{(output}\SpecialCharTok{==}\StringTok{"T"}\NormalTok{)\{}
+  \FunctionTok{graph2ppt}\NormalTok{(}\AttributeTok{file=}\FunctionTok{paste0}\NormalTok{(ff,}\StringTok{"/2group.pptx"}\NormalTok{),}\AttributeTok{width=}\DecValTok{4}\NormalTok{,}\AttributeTok{height=}\DecValTok{3}\NormalTok{)\}}
+
+\CommentTok{\# l\textless{}{-}c("Responder\_Pre","Responder\_Post","Mod{-}Responder\_Pre","Mod{-}Responder\_Post","Non{-}Responder\_Pre","Non{-}Responder\_Post")}
+\CommentTok{\# samples$group1\textless{}{-}factor(samples$group1,levels=l)}
+\FunctionTok{ggplot}\NormalTok{(samples,}\FunctionTok{aes}\NormalTok{(}\AttributeTok{x=}\NormalTok{group1,}\AttributeTok{y=}\NormalTok{tnfscore))}\SpecialCharTok{+}
+  \FunctionTok{geom\_violin}\NormalTok{(}\FunctionTok{aes}\NormalTok{(}\AttributeTok{fill =}\NormalTok{ time), }\AttributeTok{trim =} \ConstantTok{FALSE}\NormalTok{) }\SpecialCharTok{+} 
+  \FunctionTok{geom\_boxplot}\NormalTok{(}\AttributeTok{width=}\FloatTok{0.1}\NormalTok{, }\AttributeTok{fill=}\StringTok{"white"}\NormalTok{)}\SpecialCharTok{+}
+  \FunctionTok{labs}\NormalTok{(}\AttributeTok{title=}\StringTok{"TNF score"}\NormalTok{,}\AttributeTok{x=}\StringTok{"Treat"}\NormalTok{, }\AttributeTok{y =} \StringTok{"Score"}\NormalTok{)}\SpecialCharTok{+}
+  \FunctionTok{theme\_classic}\NormalTok{()}\SpecialCharTok{+}
+  \FunctionTok{scale\_fill\_manual}\NormalTok{(}\AttributeTok{values=}\FunctionTok{c}\NormalTok{(}\StringTok{"\#fff2fb"}\NormalTok{,}\StringTok{"\#ffa8ae"}\NormalTok{,}\StringTok{"\#fff2fb"}\NormalTok{,}\StringTok{"\#ffa8ae"}\NormalTok{,}\StringTok{"\#fff2fb"}\NormalTok{,}\StringTok{"\#ffa8ae"}\NormalTok{))}\SpecialCharTok{+}
+  \FunctionTok{theme}\NormalTok{(}\AttributeTok{axis.text.x =} \FunctionTok{element\_text}\NormalTok{(}\AttributeTok{angle =} \DecValTok{90}\NormalTok{, }\AttributeTok{vjust =} \FloatTok{0.5}\NormalTok{, }\AttributeTok{hjust=}\DecValTok{1}\NormalTok{))}
+\end{Highlighting}
+\end{Shaded}
+
+\includegraphics{2_RA2_files/figure-latex/unnamed-chunk-6-2.pdf}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\FunctionTok{ggplot}\NormalTok{(samples,}\FunctionTok{aes}\NormalTok{(}\AttributeTok{x=}\NormalTok{group1,}\AttributeTok{y=}\NormalTok{scorediff))}\SpecialCharTok{+}
+  \FunctionTok{geom\_violin}\NormalTok{(}\FunctionTok{aes}\NormalTok{(}\AttributeTok{fill =}\NormalTok{ time), }\AttributeTok{trim =} \ConstantTok{FALSE}\NormalTok{) }\SpecialCharTok{+} 
+  \FunctionTok{geom\_boxplot}\NormalTok{(}\AttributeTok{width=}\FloatTok{0.1}\NormalTok{, }\AttributeTok{fill=}\StringTok{"white"}\NormalTok{)}\SpecialCharTok{+}
+  \FunctionTok{labs}\NormalTok{(}\AttributeTok{title=}\StringTok{"TNF score({-}healthy baseline)"}\NormalTok{,}\AttributeTok{x=}\StringTok{"Treat"}\NormalTok{, }\AttributeTok{y =} \StringTok{"Score"}\NormalTok{)}\SpecialCharTok{+}
+  \FunctionTok{theme\_classic}\NormalTok{()}\SpecialCharTok{+}
+  \FunctionTok{scale\_fill\_manual}\NormalTok{(}\AttributeTok{values=}\FunctionTok{c}\NormalTok{(}\StringTok{"\#fff2fb"}\NormalTok{,}\StringTok{"\#ffa8ae"}\NormalTok{,}\StringTok{"\#fff2fb"}\NormalTok{,}\StringTok{"\#ffa8ae"}\NormalTok{,}\StringTok{"\#fff2fb"}\NormalTok{,}\StringTok{"\#ffa8ae"}\NormalTok{))}\SpecialCharTok{+}
+  \CommentTok{\#geom\_text(aes(label = n), data = summ)+}
+  \FunctionTok{theme}\NormalTok{(}\AttributeTok{axis.text.x =} \FunctionTok{element\_text}\NormalTok{(}\AttributeTok{angle =} \DecValTok{90}\NormalTok{, }\AttributeTok{vjust =} \FloatTok{0.5}\NormalTok{, }\AttributeTok{hjust=}\DecValTok{1}\NormalTok{))}
+\end{Highlighting}
+\end{Shaded}
+
+\includegraphics{2_RA2_files/figure-latex/unnamed-chunk-6-3.pdf}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\FunctionTok{ggplot}\NormalTok{(}\FunctionTok{subset}\NormalTok{(samples,time}\SpecialCharTok{==}\StringTok{"3month"}\NormalTok{),}\FunctionTok{aes}\NormalTok{(}\AttributeTok{x=}\NormalTok{group1,}\AttributeTok{y=}\NormalTok{patientdiff))}\SpecialCharTok{+}
+  \FunctionTok{geom\_violin}\NormalTok{(}\FunctionTok{aes}\NormalTok{(}\AttributeTok{fill =}\NormalTok{ time), }\AttributeTok{trim =} \ConstantTok{FALSE}\NormalTok{) }\SpecialCharTok{+} 
+  \FunctionTok{geom\_boxplot}\NormalTok{(}\AttributeTok{width=}\FloatTok{0.1}\NormalTok{, }\AttributeTok{fill=}\StringTok{"white"}\NormalTok{)}\SpecialCharTok{+}
+  \FunctionTok{labs}\NormalTok{(}\AttributeTok{title=}\StringTok{"TNF score diff(after{-}before)"}\NormalTok{,}\AttributeTok{x=}\StringTok{"Treat"}\NormalTok{, }\AttributeTok{y =} \StringTok{"Score"}\NormalTok{)}\SpecialCharTok{+}
+  \FunctionTok{theme\_classic}\NormalTok{()}\SpecialCharTok{+}
+  \FunctionTok{scale\_fill\_manual}\NormalTok{(}\AttributeTok{values=}\FunctionTok{c}\NormalTok{(}\StringTok{"\#fff2fb"}\NormalTok{,}\StringTok{"\#ffa8ae"}\NormalTok{,}\StringTok{"\#fff2fb"}\NormalTok{,}\StringTok{"\#ffa8ae"}\NormalTok{,}\StringTok{"\#fff2fb"}\NormalTok{,}\StringTok{"\#ffa8ae"}\NormalTok{))}\SpecialCharTok{+}
+  \CommentTok{\#geom\_text(aes(label = n), data = summ)+}
+  \FunctionTok{theme}\NormalTok{(}\AttributeTok{axis.text.x =} \FunctionTok{element\_text}\NormalTok{(}\AttributeTok{angle =} \DecValTok{90}\NormalTok{, }\AttributeTok{vjust =} \FloatTok{0.5}\NormalTok{, }\AttributeTok{hjust=}\DecValTok{1}\NormalTok{))}
+\end{Highlighting}
+\end{Shaded}
+
+\includegraphics{2_RA2_files/figure-latex/unnamed-chunk-6-4.pdf}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\FunctionTok{ggplot}\NormalTok{(samples,}\FunctionTok{aes}\NormalTok{(}\AttributeTok{x=}\NormalTok{time,}\AttributeTok{y=}\NormalTok{rascore))}\SpecialCharTok{+}
+  \FunctionTok{geom\_violin}\NormalTok{(}\FunctionTok{aes}\NormalTok{(}\AttributeTok{fill =}\NormalTok{ time), }\AttributeTok{trim =} \ConstantTok{FALSE}\NormalTok{) }\SpecialCharTok{+} 
+  \FunctionTok{geom\_boxplot}\NormalTok{(}\AttributeTok{width=}\FloatTok{0.1}\NormalTok{, }\AttributeTok{fill=}\StringTok{"white"}\NormalTok{)}\SpecialCharTok{+}
+  \CommentTok{\#labs(title="Plot of length  by dose",x="Dose (mg)", y = "Length")+}
+  \FunctionTok{theme\_classic}\NormalTok{()}\SpecialCharTok{+}
+  \CommentTok{\#xlim("Pre","Post")+}
+  \FunctionTok{labs}\NormalTok{(}\AttributeTok{x=}\StringTok{"Time point"}\NormalTok{,}\AttributeTok{y=}\StringTok{"RA score"}\NormalTok{)}\SpecialCharTok{+}
+  \FunctionTok{scale\_fill\_manual}\NormalTok{(}\AttributeTok{values=}\FunctionTok{c}\NormalTok{(}\StringTok{"lightskyblue1"}\NormalTok{,}\StringTok{"steelblue1"}\NormalTok{))}
+\end{Highlighting}
+\end{Shaded}
+
+\includegraphics{2_RA2_files/figure-latex/unnamed-chunk-7-1.pdf}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\ControlFlowTok{if}\NormalTok{(output}\SpecialCharTok{==}\StringTok{"T"}\NormalTok{)\{}
+  \FunctionTok{graph2ppt}\NormalTok{(}\AttributeTok{file=}\FunctionTok{paste0}\NormalTok{(ff,}\StringTok{"/2group.pptx"}\NormalTok{),}\AttributeTok{width=}\DecValTok{4}\NormalTok{,}\AttributeTok{height=}\DecValTok{3}\NormalTok{)\}}
+
+\CommentTok{\# l\textless{}{-}c("Responder\_Pre","Responder\_Post","Mod{-}Responder\_Pre","Mod{-}Responder\_Post","Non{-}Responder\_Pre","Non{-}Responder\_Post")}
+\CommentTok{\# samples$group1\textless{}{-}factor(samples$group1,levels=l)}
+\FunctionTok{ggplot}\NormalTok{(samples,}\FunctionTok{aes}\NormalTok{(}\AttributeTok{x=}\NormalTok{group1,}\AttributeTok{y=}\NormalTok{rascore))}\SpecialCharTok{+}
+  \FunctionTok{geom\_violin}\NormalTok{(}\FunctionTok{aes}\NormalTok{(}\AttributeTok{fill =}\NormalTok{ time), }\AttributeTok{trim =} \ConstantTok{FALSE}\NormalTok{) }\SpecialCharTok{+} 
+  \FunctionTok{geom\_boxplot}\NormalTok{(}\AttributeTok{width=}\FloatTok{0.1}\NormalTok{, }\AttributeTok{fill=}\StringTok{"white"}\NormalTok{)}\SpecialCharTok{+}
+  \FunctionTok{labs}\NormalTok{(}\AttributeTok{title=}\StringTok{"RA score"}\NormalTok{,}\AttributeTok{x=}\StringTok{"Treat"}\NormalTok{, }\AttributeTok{y =} \StringTok{"Score"}\NormalTok{)}\SpecialCharTok{+}
+  \FunctionTok{theme\_classic}\NormalTok{()}\SpecialCharTok{+}
+  \FunctionTok{scale\_fill\_manual}\NormalTok{(}\AttributeTok{values=}\FunctionTok{c}\NormalTok{(}\StringTok{"lightskyblue1"}\NormalTok{,}\StringTok{"steelblue1"}\NormalTok{,}\StringTok{"lightskyblue1"}\NormalTok{,}\StringTok{"steelblue1"}\NormalTok{,}\StringTok{"lightskyblue1"}\NormalTok{,}\StringTok{"steelblue1"}\NormalTok{))}\SpecialCharTok{+}
+  \FunctionTok{theme}\NormalTok{(}\AttributeTok{axis.text.x =} \FunctionTok{element\_text}\NormalTok{(}\AttributeTok{angle =} \DecValTok{90}\NormalTok{, }\AttributeTok{vjust =} \FloatTok{0.5}\NormalTok{, }\AttributeTok{hjust=}\DecValTok{1}\NormalTok{))}
+\end{Highlighting}
+\end{Shaded}
+
+\includegraphics{2_RA2_files/figure-latex/unnamed-chunk-7-2.pdf}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\FunctionTok{ggplot}\NormalTok{(}\FunctionTok{subset}\NormalTok{(samples,time}\SpecialCharTok{==}\StringTok{"3month"}\NormalTok{),}\FunctionTok{aes}\NormalTok{(}\AttributeTok{x=}\NormalTok{group1,}\AttributeTok{y=}\NormalTok{patientdiffra))}\SpecialCharTok{+}
+  \FunctionTok{geom\_violin}\NormalTok{(}\FunctionTok{aes}\NormalTok{(}\AttributeTok{fill =}\NormalTok{ time), }\AttributeTok{trim =} \ConstantTok{FALSE}\NormalTok{) }\SpecialCharTok{+} 
+  \FunctionTok{geom\_boxplot}\NormalTok{(}\AttributeTok{width=}\FloatTok{0.1}\NormalTok{, }\AttributeTok{fill=}\StringTok{"white"}\NormalTok{)}\SpecialCharTok{+}
+  \FunctionTok{labs}\NormalTok{(}\AttributeTok{title=}\StringTok{"RA score diff(after{-}before)"}\NormalTok{,}\AttributeTok{x=}\StringTok{"Treat"}\NormalTok{, }\AttributeTok{y =} \StringTok{"Score"}\NormalTok{)}\SpecialCharTok{+}
+  \FunctionTok{theme\_classic}\NormalTok{()}\SpecialCharTok{+}
+  \FunctionTok{scale\_fill\_manual}\NormalTok{(}\AttributeTok{values=}\FunctionTok{c}\NormalTok{(}\StringTok{"lightskyblue1"}\NormalTok{,}\StringTok{"steelblue1"}\NormalTok{,}\StringTok{"lightskyblue1"}\NormalTok{,}\StringTok{"steelblue1"}\NormalTok{,}\StringTok{"lightskyblue1"}\NormalTok{,}\StringTok{"steelblue1"}\NormalTok{))}\SpecialCharTok{+}
+  \CommentTok{\#geom\_text(aes(label = n), data = summ)+}
+  \FunctionTok{theme}\NormalTok{(}\AttributeTok{axis.text.x =} \FunctionTok{element\_text}\NormalTok{(}\AttributeTok{angle =} \DecValTok{90}\NormalTok{, }\AttributeTok{vjust =} \FloatTok{0.5}\NormalTok{, }\AttributeTok{hjust=}\DecValTok{1}\NormalTok{))}
+\end{Highlighting}
+\end{Shaded}
+
+\includegraphics{2_RA2_files/figure-latex/unnamed-chunk-7-3.pdf}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\NormalTok{l}\OtherTok{\textless{}{-}}\FunctionTok{unique}\NormalTok{(samples}\SpecialCharTok{$}\NormalTok{group1)}
+\NormalTok{statab}\OtherTok{\textless{}{-}}\FunctionTok{data.frame}\NormalTok{(}\FunctionTok{matrix}\NormalTok{(}\AttributeTok{nrow=}\FunctionTok{length}\NormalTok{(l),}\AttributeTok{ncol=}\DecValTok{1}\NormalTok{))}
+\FunctionTok{rownames}\NormalTok{(statab)}\OtherTok{\textless{}{-}}\NormalTok{l}
+\FunctionTok{names}\NormalTok{(statab)}\OtherTok{\textless{}{-}}\StringTok{"Mean score"}
+\ControlFlowTok{for}\NormalTok{(i }\ControlFlowTok{in} \DecValTok{1}\SpecialCharTok{:}\FunctionTok{length}\NormalTok{(l))\{}
+\NormalTok{  a}\OtherTok{\textless{}{-}}\NormalTok{samples}\SpecialCharTok{$}\NormalTok{scorediff[}\FunctionTok{which}\NormalTok{(samples}\SpecialCharTok{$}\NormalTok{group1}\SpecialCharTok{==}\NormalTok{l[i])]}
+\NormalTok{  statab[i,}\DecValTok{1}\NormalTok{]}\OtherTok{=}\FunctionTok{mean}\NormalTok{(a)}
+\NormalTok{\}}
+\end{Highlighting}
+\end{Shaded}
+
+\subsection{t test, anova}\label{t-test-anova}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\CommentTok{\#t test for pre and post}
+\NormalTok{s1}\OtherTok{\textless{}{-}}\FunctionTok{subset}\NormalTok{(samples,group1}\SpecialCharTok{==}\StringTok{"Healthy\_0month"}\NormalTok{)}\SpecialCharTok{$}\NormalTok{tnfscore}
+\NormalTok{s2}\OtherTok{\textless{}{-}}\FunctionTok{subset}\NormalTok{(samples,group1}\SpecialCharTok{==}\StringTok{"Healthy\_3month"}\NormalTok{)}\SpecialCharTok{$}\NormalTok{tnfscore}
+\FunctionTok{t.test}\NormalTok{(s1,s2)}
+\end{Highlighting}
+\end{Shaded}
+
+\begin{verbatim}
+## 
+##  Welch Two Sample t-test
+## 
+## data:  s1 and s2
+## t = 0.20912, df = 13.286, p-value = 0.8375
+## alternative hypothesis: true difference in means is not equal to 0
+## 95 percent confidence interval:
+##  -0.005054330  0.006140341
+## sample estimates:
+## mean of x mean of y 
+## 0.3977189 0.3971759
+\end{verbatim}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\NormalTok{s1}\OtherTok{\textless{}{-}}\FunctionTok{subset}\NormalTok{(samples,group1}\SpecialCharTok{==}\StringTok{"RA\_TNFi\_0month"}\NormalTok{)}\SpecialCharTok{$}\NormalTok{tnfscore}
+\NormalTok{s2}\OtherTok{\textless{}{-}}\FunctionTok{subset}\NormalTok{(samples,group1}\SpecialCharTok{==}\StringTok{"RA\_TNFi\_3month"}\NormalTok{)}\SpecialCharTok{$}\NormalTok{tnfscore}
+\FunctionTok{t.test}\NormalTok{(s1,s2)}
+\end{Highlighting}
+\end{Shaded}
+
+\begin{verbatim}
+## 
+##  Welch Two Sample t-test
+## 
+## data:  s1 and s2
+## t = 0.83325, df = 17.099, p-value = 0.4162
+## alternative hypothesis: true difference in means is not equal to 0
+## 95 percent confidence interval:
+##  -0.005742429  0.013244307
+## sample estimates:
+## mean of x mean of y 
+## 0.3894287 0.3856778
+\end{verbatim}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\NormalTok{s1}\OtherTok{\textless{}{-}}\FunctionTok{subset}\NormalTok{(samples,group1}\SpecialCharTok{==}\StringTok{"RA\_MTX\_0month"}\NormalTok{)}\SpecialCharTok{$}\NormalTok{tnfscore}
+\NormalTok{s2}\OtherTok{\textless{}{-}}\FunctionTok{subset}\NormalTok{(samples,group1}\SpecialCharTok{==}\StringTok{"RA\_MTX\_3month"}\NormalTok{)}\SpecialCharTok{$}\NormalTok{tnfscore}
+\FunctionTok{t.test}\NormalTok{(s1,s2)}
+\end{Highlighting}
+\end{Shaded}
+
+\begin{verbatim}
+## 
+##  Welch Two Sample t-test
+## 
+## data:  s1 and s2
+## t = 2.7507, df = 12.387, p-value = 0.01714
+## alternative hypothesis: true difference in means is not equal to 0
+## 95 percent confidence interval:
+##  0.002594444 0.022037535
+## sample estimates:
+## mean of x mean of y 
+## 0.4009725 0.3886566
+\end{verbatim}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\NormalTok{s1}\OtherTok{\textless{}{-}}\FunctionTok{subset}\NormalTok{(samples,group1}\SpecialCharTok{==}\StringTok{"RA\_TNFi\_0month"}\NormalTok{)}\SpecialCharTok{$}\NormalTok{scorediff}
+\NormalTok{s2}\OtherTok{\textless{}{-}}\FunctionTok{subset}\NormalTok{(samples,group1}\SpecialCharTok{==}\StringTok{"RA\_TNFi\_3month"}\NormalTok{)}\SpecialCharTok{$}\NormalTok{scorediff}
+\FunctionTok{t.test}\NormalTok{(s1,s2)}
+\end{Highlighting}
+\end{Shaded}
+
+\begin{verbatim}
+## 
+##  Welch Two Sample t-test
+## 
+## data:  s1 and s2
+## t = 0.71262, df = 17.099, p-value = 0.4857
+## alternative hypothesis: true difference in means is not equal to 0
+## 95 percent confidence interval:
+##  -0.006285434  0.012701302
+## sample estimates:
+##    mean of x    mean of y 
+## -0.008290232 -0.011498165
+\end{verbatim}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\NormalTok{s1}\OtherTok{\textless{}{-}}\FunctionTok{subset}\NormalTok{(samples,group1}\SpecialCharTok{==}\StringTok{"RA\_MTX\_0month"}\NormalTok{)}\SpecialCharTok{$}\NormalTok{scorediff}
+\NormalTok{s2}\OtherTok{\textless{}{-}}\FunctionTok{subset}\NormalTok{(samples,group1}\SpecialCharTok{==}\StringTok{"RA\_MTX\_3month"}\NormalTok{)}\SpecialCharTok{$}\NormalTok{scorediff}
+\FunctionTok{t.test}\NormalTok{(s1,s2)}
+\end{Highlighting}
+\end{Shaded}
+
+\begin{verbatim}
+## 
+##  Welch Two Sample t-test
+## 
+## data:  s1 and s2
+## t = 2.6295, df = 12.387, p-value = 0.02151
+## alternative hypothesis: true difference in means is not equal to 0
+## 95 percent confidence interval:
+##  0.002051438 0.021494529
+## sample estimates:
+##    mean of x    mean of y 
+##  0.003253614 -0.008519370
+\end{verbatim}
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\CommentTok{\#anova}
+\NormalTok{t}\OtherTok{\textless{}{-}}\FunctionTok{subset}\NormalTok{(samples,group}\SpecialCharTok{==}\StringTok{"RA\_TNFi"}\NormalTok{)}
+\NormalTok{t}\SpecialCharTok{$}\NormalTok{group1}\OtherTok{\textless{}{-}}\FunctionTok{as.factor}\NormalTok{(t}\SpecialCharTok{$}\NormalTok{group1)}
+\NormalTok{m }\OtherTok{\textless{}{-}} \FunctionTok{lm}\NormalTok{(t}\SpecialCharTok{$}\NormalTok{scorediff}\SpecialCharTok{\textasciitilde{}}\NormalTok{t}\SpecialCharTok{$}\NormalTok{group1)}
+\FunctionTok{anova}\NormalTok{(m)}
+\end{Highlighting}
+\end{Shaded}
+
+
+\end{document}

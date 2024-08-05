@@ -1,0 +1,279 @@
+---
+title: "TNF Protein Study 6 TMT"
+output:
+  html_document:
+    df_print: paged
+---
+
+```{r}
+Projectno<-6
+ff<-"W:/2022Meta/Figure/protein"#figures
+tf<-"W:/2022Meta/Table/protein"#tables
+wd<-paste0("W:/2022Meta/Data/protein/",Projectno)
+#fd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/Figure/protein"
+#wd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/Data/RNA"
+#tf<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/Table/RNA"
+ # wd<-"/Users/yumi/Downloads/protein/6"
+ # tf<-paste0(wd,"/Table")
+ # ff<-paste0(wd,"/Figure")
+dir.create(ff,showWarnings = F)
+dir.create(tf,showWarnings = F)
+
+output<-"T"  #T or F
+
+library(limma)
+library(palettetown)
+library(export)
+```
+
+# i limma
+# 1. Load data
+```{r}
+#https://www.bioconductor.org/packages/devel/bioc/vignettes/proDA/inst/doc/data-import.html#dep
+full_data <-read.csv(paste0(wd,"/protein.csv"))
+full_data[,2:5] <-full_data[,2:5]
+full_data[is.na(full_data)] <- 0
+nrow(full_data)
+names(full_data)[1]<-c("protein_name")
+#full_data[,3]<-full_data[,3]/5
+
+data <- as.matrix(full_data[,2:5])
+data[is.na(data)==T] <- 0
+rownames(data)<-full_data$protein_name
+head(data)
+```
+
+## metadata
+```{r}
+samples<-read.csv(paste0(wd,"/../Sample_info.csv"),header=T)
+samples <- subset(samples, project==Projectno)
+samples$t<-samples$time
+samples$time<-as.factor(samples$t)
+time_point<-levels(samples$time)
+samples$time<-as.character(samples$time)
+for (i in 1:length(time_point)) {
+  samples$time[which(samples$time==time_point[i])]<-paste0("t",i-1)
+}
+colnames(data)<-samples$sample
+```
+
+```{r}
+#define group and colors
+group <- as.factor(samples$group)
+group.col <- group
+if(nlevels(group)==1){levels(group.col) <- pokepal(pokemon = 137, spread = 2)[2]}else{
+levels(group.col) <- pokepal(pokemon = 137, spread = nlevels(group))}
+time<-as.factor(samples$time)
+```
+
+## NA proportion
+```{r}
+# level of missing values
+zero<-apply(data,2,function(x){sum(x==0)/length(x)})
+barplot(zero, names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)
+if(output=="T"){graph2ppt(width=2,height=3,file=paste0(ff,"/1_NA",Projectno,".pptx"))}
+colSums(data==0)
+```
+## density plot
+```{r}
+x<-data
+plotDensities(x,legend = "topright")
+if(output=="T"){graph2ppt(width=3,height=3,file=paste0(ff,"/1_density",Projectno,".pptx"))}
+for(i in levels(group)){
+  plotDensities(x[,group==i], legend = "topright", main=i)
+}
+```
+
+
+
+# 2. Filtering
+## elist
+```{r}
+E <- new("EList",list(E=data,genes=full_data[,1:2]))
+E
+```
+
+## filter
+```{r}
+#filter based on numbers of samples with expression. at least 3 for each group
+n=1
+E_filtered<-E
+x<-apply(E_filtered$E,1,function(x) sum(x==0)<=n*ncol(E))
+E_filtered<-E_filtered[x,] #6113
+print(paste0("Filter 1 removed ",nrow(data)-nrow(E_filtered)," features"))
+```
+
+## lib size
+```{r}
+data2<-abs(E_filtered$E)
+#plot library size
+lib.size<-apply(data2,2,function(x) sum(x,na.rm=T))
+barplot(lib.size,las=2, cex.names = 0.7,
+ ylab="Library Size", names = colnames(data),
+ col=as.character(group.col),
+ args.legend = list(x = "topright",cex = 0.7, bty = "n"))
+if(output=="T"){graph2ppt(width=2,height=3,file=paste0(ff,"/1_libsize",Projectno,".pptx"))}
+```
+## missing values
+```{r}
+E_filtered$E[E_filtered$E == 0] <- NA
+```
+
+# 3. Normalization
+```{r}
+boxplot(E_filtered$E , names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)
+if(output=="T"){graph2ppt(width=2,height=4,file=paste0(ff,"/1_box",Projectno,".pptx"))}
+E_norm<-E_filtered
+E_norm$E<-normalizeQuantiles(E_norm$E)
+colnames(E_norm)=colnames(E)
+boxplot(E_norm$E , names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)
+if(output=="T"){graph2ppt(width=2,height=4,file=paste0(ff,"/1_boxN",Projectno,".pptx"))}
+if(output=="T"){write.csv(E_norm$E,paste0(tf,"/1_log2Int",Projectno,".csv"))}
+x<-E_norm$E[,3:4]-E_norm$E[,1:2]
+if(output=="T"){write.csv(x,paste0(tf,"/1_logRatio",Projectno,".csv"))}
+```
+## check normality
+```{r}
+library(dplyr)
+x<-E_norm$E[is.na(E_norm$E)==F]
+shapiro.test(x[1:5000])
+```
+
+## MDS
+```{r}
+plotMDS(E_norm$E,col=as.character(group.col))
+E_norm.bc <- new("EList",list(E=removeBatchEffect(E_norm,batch=as.factor(samples$replicate)),genes=E_norm$genes))
+if(output=="T"){graph2ppt(width=3,height=3,file=paste0(ff,"/1_MDS",Projectno,".pptx"))}
+plotMDS(E_norm.bc$E,col=as.character(group.col))
+```
+## BCV
+```{r}
+design<-model.matrix(~0+time)
+```
+
+```{r BCV,eval=F}
+x<-E_norm
+x$E<-2^(x$E)
+x$E[is.na(x$E)]<-0
+y<-DGEList(counts=x, genes=x$genes,group=samples$time,samples = samples)
+Disp<-estimateDisp(y, design, robust=TRUE)
+plotBCV(Disp)
+table(Disp$prior.df==min(Disp$prior.df))
+
+top_BCV<-order(Disp$prior.df)[1:10]
+BCV_name<-Disp$genes$gene_name[top_BCV]
+BCV_x<-Disp$AveLogCPM[top_BCV]
+BCV_y<-sqrt(Disp$tagwise.dispersion[top_BCV])#standard deviation in object but variation in BCV plot
+plotBCV(Disp)
+points(BCV_x,BCV_y,col="red",pch=19,cex=1)
+text(BCV_x,BCV_y,BCV_name,pos=4)
+z<-Disp$genes[top_BCV,]
+z
+```
+
+## heatmap
+```{r}
+x<-E_norm$E
+coolmap(x[complete.cases(x),])
+if(output=="T"){graph2pdf(width=4,height=3.5,file=paste0(ff,"/1_heat",Projectno,".pdf"))}
+```
+
+
+# 4. DE
+```{r,eval=F}
+output<-LimmaRankProd(E_norm$E,Rep=c(1,1,2,2))
+output1<-LimmaRankProd(E$E,Rep=c(1,1,2,2))
+```
+## rp
+```{r,eval=F}
+cd<-"W:/2022Meta/code/protein"
+source(paste0(cd,"/rp.R"))
+rpres<-rp(E_norm$E)
+
+source(paste0(cd,"/LimmaRankProd.R"))
+rpres2<-as.data.frame(LimmaRankProd(E_norm$E,c(1,1,2,2))[[1]])
+names(rpres2)<-c("p.t","p.limma","p.rp","logFC")
+if(output=="T"){write.csv(rpres,paste0(tf,"/2_PR",Projectno,".csv"))}
+if(output=="T"){write.csv(rpres2,paste0(tf,"/2_LimmaPR",Projectno,".csv"))}
+```
+## limma
+```{r}
+#E_norm<-E_norm[complete.cases(E_norm$E),]
+design<-model.matrix(~0+time)
+#use limma-trend pipeline
+design
+#weight<-arrayWeights(E_norm$E,design) #>1 upweighted high variability in treated samples, downweight highly variable samples
+#fit <- lmFit(E_norm$E, design,weights = weight)
+fit <- lmFit(E_norm$E,design)
+fit$genes<-E_norm$genes
+
+if(length(time_point)==3){
+contrast<-makeContrasts(t1vst0=timet1-timet0,
+                        t2vst0=timet2-timet0,
+                          levels = design)}else if (length(time_point)==2){
+contrast<-makeContrasts(t1vst0=timet1-timet0,
+                          levels = design)}
+
+contrast
+fit_cont <- contrasts.fit(fit,contrast)
+fit_cont <- eBayes(fit_cont, trend=F,robust=T)#robust---variable genes,trend----
+plotSA(fit_cont)
+DT <- decideTests(fit_cont
+                  )
+x<-summary(DT)
+x
+
+topTable(fit_cont)
+
+#de genelist
+DE_res<-list()
+DE_genelist<-data.frame()
+for(i in 1:(length(time_point)-1)){
+  DE_res<-append(DE_res,list(topTable(fit_cont, coef = colnames(fit_cont$coefficients)[i], n=Inf)))
+  DE_res[[i]]$Comparison<-colnames(contrast)[i]
+  DE_genelist<-rbind(DE_genelist,subset(DE_res[[i]],adj.P.Val<0.05))
+  #DE_genelist<-rbind(DE_genelist,subset(DE_res[[i]],P.Value<0.05))
+}
+names(DE_res)<-colnames(contrast)
+nrow(DE_genelist)
+if(output=="T"){write.csv(DE_genelist,paste0(tf,"/1_DEgenelist",Projectno,".csv"))}
+
+#all gene list
+DE_res<-list()
+DE_genelist<-data.frame()
+for(i in 1:(length(time_point)-1)){
+  DE_res<-append(DE_res,list(topTable(fit_cont, coef = colnames(fit_cont$coefficients)[i], n=Inf)))
+  DE_res[[i]]$Comparison<-colnames(contrast)[i]
+  DE_genelist<-rbind(DE_genelist,DE_res[[i]])
+}
+names(DE_res)<-colnames(contrast)
+if(output=="T"){write.csv(DE_genelist,paste0(tf,"/2_DEgenelist_all",Projectno,".csv"))}
+```
+## Compare to paper's result
+```{r}
+# 20 DE proteins were found in paper
+paper<-unlist(strsplit("Q7RTV0
+Q71DI3
+Q04323
+P49720
+P48047
+O95639
+P62266
+P49773
+Q8N556
+Q00169
+Q6P587
+P62318
+P00505
+P04264
+P28074
+P28072
+P20674
+P60900
+P62314
+P25788","\n")) #20
+x<-intersect(paper,DE_genelist$protein_name)
+x
+which(paper%in%x)
+```
+

@@ -1,0 +1,149 @@
+---
+title: "TNF Protein Study 3 TMT"
+output: html_notebook
+---
+
+```{r}
+ff<-"W:/2022Meta/Figure/protein"#figures
+tf<-"W:/2022Meta/Table/protein"#tables
+wd<-"W:/2022Meta/Data/protein"
+#fd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/RNA"
+#wd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/RNA"
+# wd<-"/Users/yumi/Downloads/RNA"
+# tf<-paste0(wd,"/Table")
+# ff<-paste0(wd,"/Figure")
+dir.create(ff,showWarnings = F)
+dir.create(tf,showWarnings = F)
+projectno<-3
+output<-"F"  #T or F
+
+library(limma)
+library(ComplexHeatmap)
+```
+
+# 1. Load data
+```{r}
+protein<-read.csv(paste0(wd,"/3_protein.csv"),header=T)
+names(protein)[1]<-"protein_name"
+protein$gene_name<-gsub("#","",protein$gene_name) # remove "#"
+grep("#",protein$gene_name)
+protein<-protein[complete.cases(protein), ] # remove na genes
+
+samples<-read.csv(paste0(wd,"/Sample_info.csv"),header=T)
+samples <- subset(samples, project==projectno)
+samples$t<-samples$time
+samples$time<-as.factor(samples$time)
+time_point<-levels(samples$time)
+samples$time<-as.character(samples$time)
+for (i in 1:length(time_point)) {
+  samples$time[which(samples$time==time_point[i])]<-paste0("t",i-1)
+}
+
+raw_count <- DGEList(counts=protein[,5:11], genes=protein[,1:2],group=samples$time,samples = samples)
+```
+
+## Visualize
+```{r}
+#define group and colors
+group <- as.factor(raw_count$samples$group)
+group.col <- group
+levels(group.col) <- palette.colors(n=nlevels(group), palette = "Tableau 10")
+group2 <- as.factor(raw_count$samples$time)
+group.col2 <- group2
+#levels(group.col2) <- palette.colors(n=nlevels(group2), palette = "Pastel1")
+levels(group.col2) <- c("darkolivegreen3","coral1","cadetblue3")[1:nlevels(group2)]
+time<-group2
+```
+
+```{r}
+plot(density(as.matrix(protein[,5:11])))
+plot(density(as.matrix(log2(protein[,5:11]))))
+```
+### Heatmap
+```{r}
+  pheatmap(raw_count$counts,
+  show_rownames=F,
+  scale='row',
+  border_color=NA,
+  color=colorRampPalette(c("steelblue", "white", "lightcoral"))(50),
+  main=paste0("Scaled Protein Abundance"),
+  treeheight_row=0
+  #treeheight_col=0
+)
+ if(output=="T"){
+    graph2ppt(file=paste0(ff,"/5_Heatmap_Project",Projectno,"_",colnames(contrast)[i],".ppt"),width=6,height=6)
+}
+```
+
+
+```{r}
+Heatmap(raw_count$counts,name = "z score",column_title = "Heatmap",
+        #rect_gp = gpar(col = "white", lwd = 2),
+        show_row_names = FALSE,
+        show_row_dend = FALSE,
+        na_col = "black")
+
+```
+
+
+### MDS plot
+```{r}
+plotMDS(raw_count,col=as.character(group.col2))
+```
+# 2. DE analysis
+```{r}
+design<-model.matrix(~0+time)
+```
+
+```{r DE}
+#use limma-trend pipeline
+design
+fit <- lmFit(raw_count$counts, design)
+fit$genes<-raw_count$genes
+plotSA(fit)
+
+if(length(time_point)==3){
+contrast<-makeContrasts(t1vst0=timet1-timet0,
+                        t2vst0=timet2-timet0,
+                          levels = design)}else if (length(time_point)==2){
+contrast<-makeContrasts(t1vst0=timet1-timet0,
+                          levels = design)}
+
+contrast
+fit_cont <- contrasts.fit(fit,contrast)
+fit_cont <- eBayes(fit_cont, trend=TRUE,robust=T)#robust---variable genes,trend----
+DT <- decideTests(fit_cont
+                  )
+x<-summary(DT)
+x
+if(output=="T"){write.csv(x,paste0(tf,"/2_DEsum",Projectno,".csv"))}
+```
+
+
+```{r DE}
+#de genelist
+DE_res<-list()
+DE_genelist<-data.frame()
+for(i in 1:(length(time_point)-1)){
+  DE_res<-append(DE_res,list(topTable(fit_cont, coef = colnames(fit_cont$coefficients)[i], n=Inf)))
+  DE_res[[i]]$Comparison<-colnames(contrast)[i]
+  DE_genelist<-rbind(DE_genelist,subset(DE_res[[i]],adj.P.Val<0.05&abs(logFC)>1))
+}
+names(DE_res)<-colnames(contrast)
+if(output=="T"){write.csv(DE_genelist,paste0(tf,"/2_DEgenelist",Projectno,".csv"))}
+
+#all gene list
+DE_res<-list()
+DE_genelist<-data.frame()
+for(i in 1:(length(time_point)-1)){
+  DE_res<-append(DE_res,list(topTable(fit_cont, coef = colnames(fit_cont$coefficients)[i], n=Inf)))
+  DE_res[[i]]$Comparison<-colnames(contrast)[i]
+  DE_genelist<-rbind(DE_genelist,DE_res[[i]])
+}
+names(DE_res)<-colnames(contrast)
+if(output=="T"){write.csv(DE_genelist,paste0(tf,"/2_DEgenelist_all",Projectno,".csv"))}
+```
+
+## 
+
+

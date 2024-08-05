@@ -1,0 +1,542 @@
+% Options for packages loaded elsewhere
+\PassOptionsToPackage{unicode}{hyperref}
+\PassOptionsToPackage{hyphens}{url}
+%
+\documentclass[
+]{article}
+\usepackage{amsmath,amssymb}
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage{textcomp} % provide euro and other symbols
+\else % if luatex or xetex
+  \usepackage{unicode-math} % this also loads fontspec
+  \defaultfontfeatures{Scale=MatchLowercase}
+  \defaultfontfeatures[\rmfamily]{Ligatures=TeX,Scale=1}
+\fi
+\usepackage{lmodern}
+\ifPDFTeX\else
+  % xetex/luatex font selection
+\fi
+% Use upquote if available, for straight quotes in verbatim environments
+\IfFileExists{upquote.sty}{\usepackage{upquote}}{}
+\IfFileExists{microtype.sty}{% use microtype if available
+  \usepackage[]{microtype}
+  \UseMicrotypeSet[protrusion]{basicmath} % disable protrusion for tt fonts
+}{}
+\makeatletter
+\@ifundefined{KOMAClassName}{% if non-KOMA class
+  \IfFileExists{parskip.sty}{%
+    \usepackage{parskip}
+  }{% else
+    \setlength{\parindent}{0pt}
+    \setlength{\parskip}{6pt plus 2pt minus 1pt}}
+}{% if KOMA class
+  \KOMAoptions{parskip=half}}
+\makeatother
+\usepackage{xcolor}
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\makeatletter
+\def\maxwidth{\ifdim\Gin@nat@width>\linewidth\linewidth\else\Gin@nat@width\fi}
+\def\maxheight{\ifdim\Gin@nat@height>\textheight\textheight\else\Gin@nat@height\fi}
+\makeatother
+% Scale images if necessary, so that they will not overflow the page
+% margins by default, and it is still possible to overwrite the defaults
+% using explicit options in \includegraphics[width, height, ...]{}
+\setkeys{Gin}{width=\maxwidth,height=\maxheight,keepaspectratio}
+% Set default figure placement to htbp
+\makeatletter
+\def\fps@figure{htbp}
+\makeatother
+\setlength{\emergencystretch}{3em} % prevent overfull lines
+\providecommand{\tightlist}{%
+  \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\setcounter{secnumdepth}{-\maxdimen} % remove section numbering
+\ifLuaTeX
+  \usepackage{selnolig}  % disable illegal ligatures
+\fi
+\IfFileExists{bookmark.sty}{\usepackage{bookmark}}{\usepackage{hyperref}}
+\IfFileExists{xurl.sty}{\usepackage{xurl}}{} % add URL line breaks if available
+\urlstyle{same}
+\hypersetup{
+  pdftitle={R Notebook},
+  hidelinks,
+  pdfcreator={LaTeX via pandoc}}
+
+\title{R Notebook}
+\author{}
+\date{\vspace{-2.5em}}
+
+\begin{document}
+\maketitle
+
+This is an \href{http://rmarkdown.rstudio.com}{R Markdown} Notebook.
+When you execute code within the notebook, the results appear beneath
+the code.
+
+Try executing this chunk by cli--- title: ``TNF Protein Study 9
+label-free'' author: zhang.yim date: 9/5/2024 output:
+prettydoc::html\_pretty: theme: leonids highlight: github toc: true ---
+
+\begin{verbatim}
+## Loading required package: AnnotationDbi
+\end{verbatim}
+
+\begin{verbatim}
+## Loading required package: stats4
+\end{verbatim}
+
+\begin{verbatim}
+## Loading required package: BiocGenerics
+\end{verbatim}
+
+\begin{verbatim}
+## 
+## Attaching package: 'BiocGenerics'
+\end{verbatim}
+
+\begin{verbatim}
+## The following object is masked from 'package:limma':
+## 
+##     plotMA
+\end{verbatim}
+
+\begin{verbatim}
+## The following objects are masked from 'package:stats':
+## 
+##     IQR, mad, sd, var, xtabs
+\end{verbatim}
+
+\begin{verbatim}
+## The following objects are masked from 'package:base':
+## 
+##     anyDuplicated, aperm, append, as.data.frame, basename, cbind,
+##     colnames, dirname, do.call, duplicated, eval, evalq, Filter, Find,
+##     get, grep, grepl, intersect, is.unsorted, lapply, Map, mapply,
+##     match, mget, order, paste, pmax, pmax.int, pmin, pmin.int,
+##     Position, rank, rbind, Reduce, rownames, sapply, setdiff, sort,
+##     table, tapply, union, unique, unsplit, which.max, which.min
+\end{verbatim}
+
+\begin{verbatim}
+## Loading required package: Biobase
+\end{verbatim}
+
+\begin{verbatim}
+## Welcome to Bioconductor
+## 
+##     Vignettes contain introductory material; view with
+##     'browseVignettes()'. To cite Bioconductor, see
+##     'citation("Biobase")', and for packages 'citation("pkgname")'.
+\end{verbatim}
+
+\begin{verbatim}
+## Loading required package: IRanges
+\end{verbatim}
+
+\begin{verbatim}
+## Loading required package: S4Vectors
+\end{verbatim}
+
+\begin{verbatim}
+## 
+## Attaching package: 'S4Vectors'
+\end{verbatim}
+
+\begin{verbatim}
+## The following objects are masked from 'package:base':
+## 
+##     expand.grid, I, unname
+\end{verbatim}
+
+\begin{verbatim}
+## 
+## Attaching package: 'IRanges'
+\end{verbatim}
+
+\begin{verbatim}
+## The following object is masked from 'package:grDevices':
+## 
+##     windows
+\end{verbatim}
+
+\begin{verbatim}
+## 
+\end{verbatim}
+
+\begin{verbatim}
+## 
+\end{verbatim}
+
+\begin{verbatim}
+## clusterProfiler v4.6.2  For help: https://yulab-smu.top/biomedical-knowledge-mining-book/
+## 
+## If you use clusterProfiler in published research, please cite:
+## T Wu, E Hu, S Xu, M Chen, P Guo, Z Dai, T Feng, L Zhou, W Tang, L Zhan, X Fu, S Liu, X Bo, and G Yu. clusterProfiler 4.0: A universal enrichment tool for interpreting omics data. The Innovation. 2021, 2(3):100141
+\end{verbatim}
+
+\begin{verbatim}
+## 
+## Attaching package: 'clusterProfiler'
+\end{verbatim}
+
+\begin{verbatim}
+## The following object is masked from 'package:AnnotationDbi':
+## 
+##     select
+\end{verbatim}
+
+\begin{verbatim}
+## The following object is masked from 'package:IRanges':
+## 
+##     slice
+\end{verbatim}
+
+\begin{verbatim}
+## The following object is masked from 'package:S4Vectors':
+## 
+##     rename
+\end{verbatim}
+
+\begin{verbatim}
+## The following object is masked from 'package:stats':
+## 
+##     filter
+\end{verbatim}
+
+\hypertarget{load-data}{%
+\section{1. Load data}\label{load-data}}
+
+\begin{verbatim}
+## [1] 3150
+\end{verbatim}
+
+\begin{verbatim}
+## [1] "filtering contamination, reverse, PTM only"
+\end{verbatim}
+
+\begin{verbatim}
+## [1] "3150-3016=134 features filtered"
+\end{verbatim}
+
+\begin{verbatim}
+##            1        2 3 4 5 6 7 8        9 10       11 12 13 14 15 16 17 18 19
+## A2NJV5     0        0 0 0 0 0 0 0        0  0        0  0  0  0  0  0  0  0  0
+## S4R460     0        0 0 0 0 0 0 0        0  0        0  0  0  0  0  0  0  0  0
+## P0CG34     0 43784000 0 0 0 0 0 0 25497000  0 28725000  0  0  0  0  0  0  0  0
+## A0A0A0MS14 0        0 0 0 0 0 0 0        0  0        0  0  0  0  0  0  0  0  0
+## P0DPI2     0        0 0 0 0 0 0 0        0  0        0  0  0  0  0  0  0  0  0
+## A0A1B0GTU1 0        0 0 0 0 0 0 0        0  0        0  0  0  0  0  0  0  0  0
+##            20       21 22 23 24
+## A2NJV5      0        0  0  0  0
+## S4R460      0        0  0  0  0
+## P0CG34      0 27280000  0  0  0
+## A0A0A0MS14  0        0  0  0  0
+## P0DPI2      0        0  0  0  0
+## A0A1B0GTU1  0        0  0  0  0
+\end{verbatim}
+
+\hypertarget{metadata}{%
+\subsection{metadata}\label{metadata}}
+
+\hypertarget{anno}{%
+\subsection{anno}\label{anno}}
+
+\begin{verbatim}
+## 'select()' returned 1:many mapping between keys and columns
+\end{verbatim}
+
+\begin{verbatim}
+## Warning in bitr(anno$uniprot, fromType = "UNIPROT", toType = "ENTREZID", :
+## 0.73% of input gene IDs are fail to map...
+\end{verbatim}
+
+\begin{verbatim}
+## 'select()' returned 1:many mapping between keys and columns
+\end{verbatim}
+
+\begin{verbatim}
+## Warning in bitr(anno$uniprot, fromType = "UNIPROT", toType = "SYMBOL", OrgDb =
+## "org.Hs.eg.db"): 0.73% of input gene IDs are fail to map...
+\end{verbatim}
+
+\hypertarget{visualize}{%
+\section{1. visualize}\label{visualize}}
+
+\hypertarget{proteins-per-sample}{%
+\subsection{proteins per sample}\label{proteins-per-sample}}
+
+\includegraphics{S8_protein_Labelfree_cell_pellet_files/figure-latex/unnamed-chunk-6-1.pdf}
+
+\hypertarget{na-proportion}{%
+\subsection{NA proportion}\label{na-proportion}}
+
+\includegraphics{S8_protein_Labelfree_cell_pellet_files/figure-latex/unnamed-chunk-7-1.pdf}
+
+\hypertarget{intensities-of-na}{%
+\subsection{intensities of NA}\label{intensities-of-na}}
+
+\begin{verbatim}
+## `stat_bin()` using `bins = 30`. Pick better value with `binwidth`.
+\end{verbatim}
+
+\includegraphics{S8_protein_Labelfree_cell_pellet_files/figure-latex/unnamed-chunk-8-1.pdf}
+
+\hypertarget{density-plot}{%
+\subsection{density plot}\label{density-plot}}
+
+\includegraphics{S8_protein_Labelfree_cell_pellet_files/figure-latex/unnamed-chunk-9-1.pdf}
+\includegraphics{S8_protein_Labelfree_cell_pellet_files/figure-latex/unnamed-chunk-9-2.pdf}
+\includegraphics{S8_protein_Labelfree_cell_pellet_files/figure-latex/unnamed-chunk-9-3.pdf}
+\includegraphics{S8_protein_Labelfree_cell_pellet_files/figure-latex/unnamed-chunk-9-4.pdf}
+\includegraphics{S8_protein_Labelfree_cell_pellet_files/figure-latex/unnamed-chunk-9-5.pdf}
+
+\hypertarget{filtering}{%
+\section{2. Filtering}\label{filtering}}
+
+\hypertarget{elist}{%
+\subsection{elist}\label{elist}}
+
+\begin{verbatim}
+## An object of class "EListRaw"
+## $E
+##            8B24-1   8B24-2 8B24-3 8B24-4 8B24-5 8B24-6 8B48-1 8B48-2   8B48-3
+## A2NJV5          0        0      0      0      0      0      0      0        0
+## S4R460          0        0      0      0      0      0      0      0        0
+## P0CG34          0 43784000      0      0      0      0      0      0 25497000
+## A0A0A0MS14      0        0      0      0      0      0      0      0        0
+## P0DPI2          0        0      0      0      0      0      0      0        0
+##            8B48-4   8B48-5 8B48-6 8A24-1 8A24-2 8A24-3 8A24-4 8A24-5 8A24-6
+## A2NJV5          0        0      0      0      0      0      0      0      0
+## S4R460          0        0      0      0      0      0      0      0      0
+## P0CG34          0 28725000      0      0      0      0      0      0      0
+## A0A0A0MS14      0        0      0      0      0      0      0      0      0
+## P0DPI2          0        0      0      0      0      0      0      0      0
+##            8A48-1 8A48-2   8A48-3 8A48-4 8A48-5 8A48-6
+## A2NJV5          0      0        0      0      0      0
+## S4R460          0      0        0      0      0      0
+## P0CG34          0      0 27280000      0      0      0
+## A0A0A0MS14      0      0        0      0      0      0
+## P0DPI2          0      0        0      0      0      0
+## 3011 more rows ...
+## 
+## $genes
+##      uniprot EntrezID gene_name
+## 1     A2NJV5     <NA>      <NA>
+## 2     S4R460     <NA>      <NA>
+## 3     P0CG34    11013   TMSB15A
+## 4 A0A0A0MS14     <NA>      <NA>
+## 5     P0DPI2     <NA>      <NA>
+## 3011 more rows ...
+\end{verbatim}
+
+\hypertarget{filter}{%
+\subsection{filter}\label{filter}}
+
+\begin{verbatim}
+## [1] "Filter 1 removed 1307 features"
+\end{verbatim}
+
+\hypertarget{lib-size}{%
+\subsection{lib size}\label{lib-size}}
+
+\includegraphics{S8_protein_Labelfree_cell_pellet_files/figure-latex/unnamed-chunk-12-1.pdf}
+
+\hypertarget{missing-values}{%
+\subsection{missing values}\label{missing-values}}
+
+\hypertarget{normalization}{%
+\section{3. Normalization}\label{normalization}}
+
+\includegraphics{S8_protein_Labelfree_cell_pellet_files/figure-latex/unnamed-chunk-14-1.pdf}
+\includegraphics{S8_protein_Labelfree_cell_pellet_files/figure-latex/unnamed-chunk-14-2.pdf}
+\includegraphics{S8_protein_Labelfree_cell_pellet_files/figure-latex/unnamed-chunk-14-3.pdf}
+
+\hypertarget{median-normalization}{%
+\subsection{median normalization}\label{median-normalization}}
+
+\hypertarget{check-normality}{%
+\subsection{check normality}\label{check-normality}}
+
+\begin{verbatim}
+## 
+## Attaching package: 'dplyr'
+\end{verbatim}
+
+\begin{verbatim}
+## The following object is masked from 'package:AnnotationDbi':
+## 
+##     select
+\end{verbatim}
+
+\begin{verbatim}
+## The following objects are masked from 'package:IRanges':
+## 
+##     collapse, desc, intersect, setdiff, slice, union
+\end{verbatim}
+
+\begin{verbatim}
+## The following objects are masked from 'package:S4Vectors':
+## 
+##     first, intersect, rename, setdiff, setequal, union
+\end{verbatim}
+
+\begin{verbatim}
+## The following object is masked from 'package:Biobase':
+## 
+##     combine
+\end{verbatim}
+
+\begin{verbatim}
+## The following objects are masked from 'package:BiocGenerics':
+## 
+##     combine, intersect, setdiff, union
+\end{verbatim}
+
+\begin{verbatim}
+## The following objects are masked from 'package:stats':
+## 
+##     filter, lag
+\end{verbatim}
+
+\begin{verbatim}
+## The following objects are masked from 'package:base':
+## 
+##     intersect, setdiff, setequal, union
+\end{verbatim}
+
+\begin{verbatim}
+## 
+##  Shapiro-Wilk normality test
+## 
+## data:  sample(x, 5000)
+## W = 0.97413, p-value < 2.2e-16
+\end{verbatim}
+
+\hypertarget{mds}{%
+\subsection{MDS}\label{mds}}
+
+\includegraphics{S8_protein_Labelfree_cell_pellet_files/figure-latex/unnamed-chunk-17-1.pdf}
+
+\includegraphics{S8_protein_Labelfree_cell_pellet_files/figure-latex/unnamed-chunk-18-1.pdf}
+\includegraphics{S8_protein_Labelfree_cell_pellet_files/figure-latex/unnamed-chunk-18-2.pdf}
+\includegraphics{S8_protein_Labelfree_cell_pellet_files/figure-latex/unnamed-chunk-18-3.pdf}
+\includegraphics{S8_protein_Labelfree_cell_pellet_files/figure-latex/unnamed-chunk-18-4.pdf}
+
+\hypertarget{bcv}{%
+\subsection{BCV}\label{bcv}}
+
+\hypertarget{heatmap}{%
+\subsection{heatmap}\label{heatmap}}
+
+\includegraphics{S8_protein_Labelfree_cell_pellet_files/figure-latex/unnamed-chunk-20-1.pdf}
+
+\begin{verbatim}
+## 8B24-1 8B24-2 8B24-3 8B24-4 8B24-5 8B24-6 8B48-1 8B48-2 8B48-3 8B48-4 8B48-5 
+##    126     71     86     55     57     72     64     50     47     61     47 
+## 8B48-6 8A24-1 8A24-2 8A24-3 8A24-4 8A24-5 8A24-6 8A48-1 8A48-2 8A48-3 8A48-4 
+##     54     74     72     64     71     75     81     70    129     45     71 
+## 8A48-5 8A48-6 
+##     58     71
+\end{verbatim}
+
+\hypertarget{de}{%
+\section{4. DE}\label{de}}
+
+\hypertarget{limma}{%
+\subsection{4.1 limma}\label{limma}}
+
+\begin{verbatim}
+##    groupControl1 groupControl2 groupTreated1 groupTreated2
+## 1              0             0             1             0
+## 2              0             0             1             0
+## 3              0             0             1             0
+## 4              0             0             1             0
+## 5              0             0             1             0
+## 6              0             0             1             0
+## 7              0             0             0             1
+## 8              0             0             0             1
+## 9              0             0             0             1
+## 10             0             0             0             1
+## 11             0             0             0             1
+## 12             0             0             0             1
+## 13             1             0             0             0
+## 14             1             0             0             0
+## 15             1             0             0             0
+## 16             1             0             0             0
+## 17             1             0             0             0
+## 18             1             0             0             0
+## 19             0             1             0             0
+## 20             0             1             0             0
+## 21             0             1             0             0
+## 22             0             1             0             0
+## 23             0             1             0             0
+## 24             0             1             0             0
+## attr(,"assign")
+## [1] 1 1 1 1
+## attr(,"contrasts")
+## attr(,"contrasts")$group
+## [1] "contr.treatment"
+\end{verbatim}
+
+\begin{verbatim}
+##                Contrasts
+## Levels          t1vst0 t2vst0
+##   groupControl1     -1      0
+##   groupControl2      0     -1
+##   groupTreated1      1      0
+##   groupTreated2      0      1
+\end{verbatim}
+
+\begin{verbatim}
+## Warning: One very small variance detected, has been offset away from zero
+\end{verbatim}
+
+\includegraphics{S8_protein_Labelfree_cell_pellet_files/figure-latex/unnamed-chunk-21-1.pdf}
+
+\begin{verbatim}
+##        t1vst0 t2vst0
+## Down        0     17
+## NotSig   1709   1655
+## Up          0     37
+\end{verbatim}
+
+\begin{verbatim}
+##        uniprot EntrezID gene_name     t1vst0     t2vst0  AveExpr        F
+## P04439  P04439     3105     HLA-A  0.2855955  0.8861709 26.25971 56.14503
+## P15121  P15121      231    AKR1B1  0.1967946  0.8898738 27.58319 46.34676
+## P51911  P51911     1264      CNN1 -0.2561868 -0.5332844 27.34397 37.08494
+## P10915  P10915     1404    HAPLN1 -0.3139583 -0.6372247 26.05679 36.16757
+## P29590  P29590     5371       PML  0.4650590  0.8135428 24.42940 32.44952
+## Q01082  Q01082     6711    SPTBN1  0.1510297  0.4504748 27.62609 30.90590
+## Q9UDY2  Q9UDY2     9414      TJP2  0.4545541  0.7644948 24.13434 29.33043
+## P42224  P42224     6772     STAT1  0.3016958  0.7432812 25.14525 28.75593
+## P56159  P56159     2674     GFRA1  0.5050268  0.6207684 24.51355 24.40560
+## P04179  P04179     6648      SOD2  0.3376790  1.7833114 24.54006 30.04752
+##             P.Value    adj.P.Val
+## P04439 1.184786e-09 2.024799e-06
+## P15121 7.571765e-09 6.470073e-06
+## P51911 5.520158e-08 2.945474e-05
+## P10915 6.894030e-08 2.945474e-05
+## P29590 1.867569e-07 6.383352e-05
+## Q01082 2.694839e-07 7.675800e-05
+## Q9UDY2 4.383865e-07 1.070289e-04
+## P42224 5.166338e-07 1.103659e-04
+## P56159 1.944050e-06 3.691535e-04
+## P04179 2.394917e-06 4.092913e-04
+\end{verbatim}
+
+\hypertarget{rp}{%
+\subsection{RP}\label{rp}}
+
+\hypertarget{singscore}{%
+\subsection{singscore}\label{singscore}}
+
+\texttt{\{r，eval=F\}\ library(singscore)\ rankData\ \textless{}-\ rankGenes(E\_norm\$E)\ scoredf\ \textless{}-\ simpleScore(rankData,upSet=NULL)\ scoredf}
+
+\hypertarget{pathway}{%
+\section{5. Pathway}\label{pathway}}
+
+\end{document}

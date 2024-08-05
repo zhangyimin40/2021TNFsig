@@ -1,0 +1,302 @@
+---
+title: "TNF Protein Study 3 TMT"
+output:
+  html_document:
+    df_print: paged
+---
+
+```{r}
+ff<-"W:/2022Meta/Figure/protein"#figures
+tf<-"W:/2022Meta/Table/protein"#tables
+wd<-"W:/2022Meta/Data/protein/3"
+# ff<-"/home/users/allstaff/zhang.yim/2022Meta/Figure/protein"
+# wd<-"/home/users/allstaff/zhang.yim/2022Meta/Data/protein/3"
+# tf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/protein"
+# wd<-"/Users/yumi/Downloads/protein/3"
+# tf<-paste0(wd,"/Table")
+# ff<-paste0(wd,"/Figure")
+dir.create(ff,showWarnings = F)
+dir.create(tf,showWarnings = F)
+Projectno<-3
+idcol<-1
+expcol <- c(6:12)
+omics="protein"
+software <- "FragPipe"
+output<-"T"  #T or F
+
+library(limma)
+#library(ComplexHeatmap)
+#library(MSstatsTMT)
+library(preprocessCore)
+library(org.Hs.eg.db)
+library(clusterProfiler)
+library(ggplot2)
+```
+
+
+
+# i limma
+# 1. Load data
+```{r}
+full_data <-read.delim(
+    paste0(wd,"/fragpipe/abundance_protein_MD.tsv"),
+    stringsAsFactors = FALSE
+)
+x<-nrow(full_data)
+print(paste0(x," features loaded"))
+names(full_data)[c(1,3)]<-c("uniprot","gene_name")
+```
+
+
+## metadata
+```{r}
+samples<-read.csv(paste0(wd,"/../Sample_info.csv"),header=T)
+samples <- subset(samples, project==Projectno)
+samples$t<-samples$time
+samples$time<-as.factor(samples$time)
+time_point<-levels(samples$time)
+samples$time<-as.character(samples$time)
+for (i in 1:length(time_point)) {
+  samples$time[which(samples$time==time_point[i])]<-paste0("t",i-1)
+}
+```
+
+## anno
+```{r}
+anno <- data.frame(uniprot=full_data[,idcol],
+                   EntrezID=NA,gene_name=NA)
+x<-bitr(anno$uniprot, fromType="UNIPROT", toType="ENTREZID", OrgDb="org.Hs.eg.db")
+y<-bitr(anno$uniprot, fromType="UNIPROT", toType="SYMBOL", OrgDb="org.Hs.eg.db")
+
+anno$EntrezID<-x$ENTREZID[match(anno$uniprot,x$UNIPROT)]
+anno$gene_name<-y$SYMBOL[match(anno$uniprot,y$UNIPROT)]
+anno$gene_name<-full_data$gene_name
+```
+## Elist
+```{r}
+data<- full_data[,expcol]
+rownames(data)<-full_data[,idcol]
+E <- new("EList",list(E=data,genes=anno))
+E
+```
+
+```{r}
+#define group and colors
+group <- as.factor(samples$group)
+group.col <- group
+levels(group.col) <- palette.colors(n=nlevels(group), palette = "Tableau 10")
+time<-as.factor(samples$time)
+```
+
+## NA proportion
+```{r}
+# level of missing values
+zero<-apply(data,2,function(x){sum(x==0)/length(x)})
+barplot(zero, names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)
+```
+## density plot
+```{r}
+plotDensities((E$E),legend = "topright")
+for(i in levels(group)){
+  plotDensities((E$E)[,group==i], legend = "topright", main=i)
+}
+```
+
+
+
+# 2. Filtering
+## filter
+```{r}
+#filter based on numbers of samples with expression. at least 3 for each group
+E_filtered<-E
+E_filtered$E <- as.data.frame(E$E[complete.cases(E$E),])
+x<-apply(E_filtered$E,1,function(x) sum(x==0)<=1)
+E_filtered<-E_filtered[x,] #6113
+print(paste0("Filter 1 removed ",nrow(E)-nrow(E_filtered)," features"))
+
+#filter based on coefficient of variance filter out the last 5% of proteins
+thres <- 0
+cv <- apply(E_filtered$E,1,function(data) sd(data) / mean(data)*100)
+plot(density(cv))
+n<-order(cv)[1:round(length(cv)*thres)]
+E_filtered <- E_filtered [-n,]
+print(paste0("Filter 2 removed ",round(length(cv)*thres)," features"))
+cv_filtered <- apply(E_filtered$E ,1,function(data) sd(data) / mean(data)*100)
+plot(density(cv_filtered))
+```
+
+## lib size
+```{r}
+#plot library size
+lib.size<-apply(E_filtered$E,2,function(x) sum(x,na.rm=T))
+barplot(lib.size,
+ ylab="Library Size", names = colnames(data),
+ las=3, cex.names=0.6, cex.axis=0.8, density = c(100,100),col=as.character(group.col),
+ args.legend = list(x = "topright",cex = 0.7, bty = "n"))
+```
+## missing values
+```{r}
+E_filtered$E[E_filtered$E == 0] <- NA
+```
+
+# 3. Normalization
+```{r}
+boxplot(E_filtered$E, names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)
+#E_norm <- normalize.quantile(E_filtered, method="quantile") #this function will log 2 the ElistRaw data
+E_norm<-E_filtered
+E_norm$E<-normalize.quantiles(as.matrix(E_filtered$E))
+colnames(E_norm)<-colnames(E_filtered)
+rownames(E_norm)<-rownames(E_filtered)
+boxplot(E_norm$E, names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)
+if(output=="T"){write.csv(E_norm$E,paste0(tf,"/1_log2Int",Projectno,"_",omics,"_",software,".csv"))}
+```
+## check normality
+```{r}
+library(dplyr)
+x<-E_norm$E[is.na(E_norm$E)==F]
+shapiro.test(x[1:5000])
+```
+
+## MDS
+```{r}
+plotMDS(E_norm$E,col=as.character(group.col))
+```
+## heatmap
+```{r}
+coolmap(E_norm$E)
+colSums(is.na(E_norm$E))
+```
+
+
+# 4. DE
+```{r}
+#E_norm<-E_norm[complete.cases(E_norm$E),]
+E_norm<-E_filtered #not using normalization
+#E_norm<-new("EList",list("E"=full_data[,expcol],"genes"=anno))
+design<-model.matrix(~0+time)
+#use limma-trend pipeline
+design
+weight<-arrayWeights(E_norm$E,design) #>1 upweighted high variability in treated samples, downweight highly variable samples
+
+#fit <- lmFit(E_norm$E, design, weights = weight)
+fit <- lmFit(E_norm$E, design)
+fit$genes<-E_norm$genes
+
+if(length(time_point)==3){
+contrast<-makeContrasts(t1vst0=timet1-timet0,
+                        t2vst0=timet2-timet0,
+                          levels = design)}else if (length(time_point)==2){
+contrast<-makeContrasts(t1vst0=timet1-timet0,
+                          levels = design)}
+
+contrast
+fit_cont <- contrasts.fit(fit,contrast)
+fit_cont <- eBayes(fit_cont, trend=F,robust=T)#robust---variable genes,trend----
+plotSA(fit_cont)
+DT <- decideTests(fit_cont)
+x<-summary(DT)
+x
+if(output=="T"){write.csv(x,paste0(tf,"/2_DEsum",Projectno,"_",software,".csv"))}
+
+topTable(fit_cont)
+
+#de genelist
+DE_res<-list()
+DE_genelist<-data.frame()
+for(i in 1:(length(time_point)-1)){
+  DE_res<-append(DE_res,list(topTable(fit_cont, coef = colnames(fit_cont$coefficients)[i], n=Inf)))
+  DE_res[[i]]$Comparison<-colnames(contrast)[i]
+  DE_genelist<-rbind(DE_genelist,subset(DE_res[[i]],adj.P.Val<0.05))
+}
+names(DE_res)<-colnames(contrast)
+if(output=="T"){write.csv(DE_genelist,paste0(tf,"/1_DEgenelist",Projectno,"_",omics,"_",software,".csv"))}
+
+
+#all gene list
+DE_res<-list()
+DE_genelist<-data.frame()
+for(i in 1:(length(time_point)-1)){
+  DE_res<-append(DE_res,list(topTable(fit_cont, coef = colnames(fit_cont$coefficients)[i], n=Inf)))
+  DE_res[[i]]$Comparison<-colnames(contrast)[i]
+  DE_genelist<-rbind(DE_genelist,DE_res[[i]])
+}
+names(DE_res)<-colnames(contrast)
+if(output=="T"){write.csv(DE_genelist,paste0(tf,"/2_DEgenelist_all",Projectno,"_",omics,"_",software,".csv"))}
+```
+
+# 5. Pathway
+```{r}
+## Pathway analysis
+### GO
+go_all<-data.frame()
+for(i in 1:(length(time_point)-1)){
+  go_res<-goana(fit_cont,species = "Hs",geneid=fit_cont$genes$EntrezID,coef=colnames(contrast)[i])
+  go_res$Comparison=colnames(contrast)[i]
+  go_all<-rbind(go_all,go_res)
+}
+go_all$project<-Projectno
+go_all<-subset(go_all,P.Up<0.05|P.Down<0.05)
+
+if(output=="T"){write.csv(go_all,paste0(tf,"/3_GO",Projectno,"_",omics,"_",software,".csv"))}
+```
+
+
+```{r,eval=F}
+go_all$direction<-"Up"
+go_all$direction[which(go_all$P.Down<0.05)]<-"Down"
+go_all$direction[which(go_all$P.Down<0.05&go_all$P.Up<0.05)]<-"Both"
+go_all$Gene_ratio<-0
+go_all$Gene_ratio[which(go_all$P.Down<0.05)]<-go_all$Down[which(go_all$P.Down<0.05)]/go_all$N[which(go_all$P.Down<0.05)]
+go_all$Gene_ratio[which(go_all$P.Up<0.05)]<-go_all$Up[which(go_all$P.Up<0.05)]/go_all$N[which(go_all$P.Up<0.05)]
+go_all$P<-apply(go_all[,which(names(go_all)%in%c("P.Up","P.Down"))],1,min)
+go_all<-arrange(go_all,P)
+go_all$Term<-factor(go_all$Term,levels=unique(go_all$Term))
+gotab<-go_all[unique(order(go_all$P.Up)[1:10],order(go_all$P.Down)[1:10]),]
+gotab$P<-rowMin(as.matrix(gotab[,6:7]))
+gotab$logP<- -log10(gotab$P)
+ggplot(gotab,aes(y=logP,x=Term,fill=direction))+
+  geom_bar(stat="identity")+
+  ylab("-logP")+
+  scale_fill_manual(values= c("Up" = "coral1",
+                               "Down" = "darkolivegreen3"))+
+  coord_flip()+
+  theme_classic()
+```
+
+```{r,eval=T}
+kegg_all<-data.frame()
+for(i in 1:(length(time_point)-1)){
+  kegg_res<-kegga(fit_cont,species = "Hs",geneid=fit_cont$genes$EntrezID,coef=colnames(contrast)[i])
+  kegg_res$Comparison=colnames(contrast)[i]
+  kegg_all<-rbind(kegg_all,kegg_res)
+}
+kegg_all$project<-Projectno
+kegg_all<-subset(kegg_all,P.Up<0.05|P.Down<0.05)
+
+if(output=="T"){write.csv(kegg_all,paste0(tf,"/3_KEGG",Projectno,"_",omics,"_",software,".csv"))}
+```
+
+
+```{r,eval=F}
+kegg_all<-subset(kegg_all,P.Up<0.05|P.Down<0.05)
+kegg_all$Pathway<-rownames(kegg_all)
+kegg_all$direction<-"Up"
+kegg_all$direction[which(kegg_all$P.Down<0.05)]<-"Down"
+kegg_all$direction[which(kegg_all$P.Down<0.05&kegg_all$P.Up<0.05)]<-"Both"
+kegg_all$Gene_ratio<-0
+kegg_all$Gene_ratio[which(kegg_all$P.Down<0.05)]<-kegg_all$Down[which(kegg_all$P.Down<0.05)]/kegg_all$N[which(kegg_all$P.Down<0.05)]
+kegg_all$Gene_ratio[which(kegg_all$P.Up<0.05)]<-kegg_all$Up[which(kegg_all$P.Up<0.05)]/kegg_all$N[which(kegg_all$P.Up<0.05)]
+kegg_all$P<-apply(kegg_all[,which(names(kegg_all)%in%c("P.Up","P.Down"))],1,min)
+kegg_all<-arrange(kegg_all,P)
+kegg_all$Pathway<-factor(kegg_all$Pathway,levels=unique(kegg_all$Pathway))
+gotab<-kegg_all[unique(order(kegg_all$P.Up)[1:10],order(kegg_all$P.Down)[1:10]),]
+gotab$P<-rowMin(as.matrix(gotab[,5:6]))
+gotab$logP<- -log10(gotab$P)
+ggplot(gotab,aes(y=logP,x=Pathway,fill=direction))+
+  geom_bar(stat="identity")+
+  ylab("-logP")+
+  scale_fill_manual(values= c("Up" = "coral1",
+                               "Down" = "darkolivegreen3"))+
+  coord_flip()+
+  theme_classic()
+```

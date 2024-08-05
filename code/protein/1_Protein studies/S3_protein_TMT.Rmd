@@ -1,0 +1,59 @@
+---
+title: "TNF Protein Study 3 TMT"
+output: html_notebook
+---
+
+```{r}
+ff<-"W:/2022Meta/Figure/protein"#figures
+tf<-"W:/2022Meta/Table/protein"#tables
+wd<-"W:/2022Meta/Data/protein"
+#fd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/RNA"
+#wd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/RNA"
+# wd<-"/Users/yumi/Downloads/RNA"
+# tf<-paste0(wd,"/Table")
+# ff<-paste0(wd,"/Figure")
+dir.create(ff,showWarnings = F)
+dir.create(tf,showWarnings = F)
+projectno<-3
+output<-"F"  #T or F
+
+library(limma)
+
+```
+
+
+```{r}
+protein<-read.csv(paste0(wd,"/3_protein.csv"),header=T)
+names(protein)[1]<-"protein_name"
+protein$gene_name<-gsub("#","",protein$gene_name) # remove "#"
+grep("#",protein$gene_name)
+protein<-protein[complete.cases(protein), ] # remove na genes
+
+samples<-read.csv(paste0(wd,"/Sample_info.csv"),header=T)
+samples <- subset(samples, project==projectno)
+```
+
+```{r}
+plot(density(as.matrix(protein[,5:11])))
+```
+```{r}
+raw_count <- DGEList(counts=protein[,5:11], genes=protein[,1:2],group=samples$time,samples = samples)
+```
+
+```{r}
+#define group and colors
+group <- as.factor(raw_count$samples$group)
+group.col <- group
+levels(group.col) <- palette.colors(n=nlevels(group), palette = "Tableau 10")
+group2 <- as.factor(raw_count$samples$time)
+group.col2 <- group2
+#levels(group.col2) <- palette.colors(n=nlevels(group2), palette = "Pastel1")
+levels(group.col2) <- c("darkolivegreen3","coral1","cadetblue3")[1:nlevels(group2)]
+time<-group2
+```
+
+```{r}
+plotMDS(raw_count,col=as.character(group.col2))
+```
+
+

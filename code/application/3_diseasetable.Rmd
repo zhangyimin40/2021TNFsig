@@ -1,0 +1,29 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+# library
+```{r include=FALSE}
+path="W:/2022Meta"
+# path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+
+wd1<-paste0(path)
+wd<-paste0(path,"/Data/patient/2-RA")
+ff<-paste0(path,"/Figure/patient/2-RA")#figures
+tf<-paste0(path,"/Table/patient/2-RA")#tables
+
+dir.create(wd,showWarnings = F)
+dir.create(ff,showWarnings = F)
+dir.create(tf,showWarnings = F)
+output<-"F"  #T or F
+
+pack=c("singscore","ggplot2","export","msigdbr")
+# BiocManager::install(pack)
+lapply(pack,library,character.only = T,verbose=F)
+```
+
+```{r}
+disease<-read.csv(paste0(wd,"/"))
+```
+

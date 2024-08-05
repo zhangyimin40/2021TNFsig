@@ -1,0 +1,15 @@
+limma
+BiocGenerics
+Biobase
+S4Vectors
+IRanges
+AnnotationDbi
+org.Hs.eg.db
+clusterProfiler
+ggplot2
+palettetown
+dplyr
+zoo
+xts
+PerformanceAnalytics
+ggrepel

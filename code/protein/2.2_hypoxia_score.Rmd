@@ -1,0 +1,287 @@
+---
+title: "Hypoxia"
+author: zhang.yim
+date: "`r format(Sys.time(), '%d %B, %Y')`"
+output:
+  prettydoc::html_pretty:
+   theme: leonids
+   highlight: github
+   toc: true
+---
+
+setwd(ff)
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(cache = TRUE, warnings=FALSE, echo=FALSE)
+```
+
+```{r}
+ff<-"W:/2022Meta/Figure/integration"#figures
+tf<-"W:/2022Meta/Table/integration"#tables
+wd<-"W:/2022Meta/Data/protein/3"
+wd1<-"W:/2022Meta/Data/RNA"
+# ff<-"/home/users/allstaff/zhang.yim/2022Meta/Figure/protein"
+# wd<-"/home/users/allstaff/zhang.yim/2022Meta/Data/protein/3"
+# tf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/protein"
+# wd<-"/Users/yumi/Downloads/protein/3"
+# tf<-paste0(wd,"/Table")
+# ff<-paste0(wd,"/Figure")
+dir.create(ff,showWarnings = F)
+dir.create(tf,showWarnings = F)
+project.pro<-c(3:7)
+output<-"T"  #T or F
+
+library(GSVA)
+#library(gridExtra)
+library(palettetown)
+library(clusterProfiler)
+library(dplyr)
+library(ggplot2)
+library(export)
+#library(sigPathway)
+```
+
+#load data
+```{r}
+#signatures
+#expall<-read.csv(paste0(tf,"/4_RNA+protein_expall.csv"))[,-1]
+sig<-list("Hypoxia"=c("VEGFA","NDRG1","SLC2A1","P4HA1","LDHA","PGK1","DDIT4","MXI1"),"Pancan"=c("ACOT7","ADM","ALDOA","CDKN3","ENO1","LDHA","MIF","MRPS17","NDRG1","P4HA1","PGAM1","SLC2A1","TPI1","TUBB6","VEGFA"))
+#"Pancreas"=c("PGM1","ENO3","PGK1","LDHA")
+sigKH<-read.table(paste0(wd1,"/hypoxia/sig_KH/pan_union.txt"),header=T)
+```
+
+
+```{r}
+#RNA
+rnaexp<-read.csv(paste0(tf,"/logCPMall.csv"),check.names = F)[,-1]
+names(rnaexp)<-gsub("X","",names(rnaexp))
+a <- as.matrix(rnaexp[,-1])
+a<-apply(a,2,as.numeric)
+rownames(a)<-rnaexp$gene
+rnaexp1<-a
+#sample
+samples1<-read.csv(paste0(wd1,"/Sample_info.csv"),header=T)
+samples1$t<-samples1$time
+samples1$time<-as.factor(samples1$time)
+time_point<-levels(samples1$time)
+samples1$time<-as.character(samples1$time)
+for (i in 1:length(time_point)) {
+  samples1$time[which(samples1$time==time_point[i])]<-paste0("t",i-1)
+}
+#color
+group1 <- as.factor(samples1$project)
+group.col1 <- group1
+names(group.col1) <- samples1$sample
+levels(group.col1) <- pokepal(pokemon = 159, spread = nlevels(group1))#159
+time<-as.factor(samples1$time)
+```
+
+
+```{r}
+#protein
+exptab<-read.csv(paste0(tf,"/1_log2Intall.csv"),check.names = F)[,-1]
+a<-exptab
+x<-bitr(a$uniprot, fromType="UNIPROT", toType="SYMBOL", OrgDb="org.Hs.eg.db")
+a<-cbind(gene=x$SYMBOL[match(a$uniprot,x$UNIPROT)],a)
+expm<-as.matrix(exptab[,-1])  
+rownames(expm)<-a$gene
+#sample
+samples<-read.csv(paste0(wd,"/../Sample_info.csv"),header=T) %>% .[which(.$sample%in%names(exptab)),]
+samples$t<-samples$time
+samples$time<-as.factor(samples$time)
+time_point<-levels(samples$time)
+samples$time<-as.character(samples$time)
+for (i in 1:length(time_point)) {
+  samples$time[which(samples$time==time_point[i])]<-paste0("t",i-1)
+}
+#color
+group <- as.factor(samples$project)
+group.col <- group
+names(group.col) <- samples$sample
+levels(group.col) <- pokepal(pokemon = 137, spread = nlevels(group))
+time<-as.factor(samples$time)
+```
+## boxplot
+```{r,eval=F}
+#RNA
+library(pheatmap)
+# "HIF1A","HIF1AN","HIF3A"
+b<-rnaexp1[which(rownames(rnaexp1)%in%c(unlist(sig[[2]]))),]
+ann<-as.data.frame(samples1$group)
+rownames(ann)<-colnames(b)
+pheatmap(b,annotation_col = ann)
+
+#TNF
+b<-rnaexp1[grep("^TNF",rownames(rnaexp1)),]
+b[is.na(b)]<-0
+pheatmap(b,annotation_col = ann)
+#TNF is up in treated group
+
+#HIF
+b<-rnaexp1[which(rownames(rnaexp1)%in%c("HIF1A","HIF1AN")),]
+a<-as.data.frame(t(b))
+a$group<-samples1$group
+ggplot(a,aes(x=group,y=HIF1A))+
+  geom_boxplot()
+ggplot(a,aes(x=group,y=HIF1AN))+
+  geom_boxplot()
+
+#ADO
+b<-rnaexp1[grep("ADO",rownames(rnaexp1)),]
+a<-as.data.frame(t(b))
+a$group<-samples1$group
+ggplot(a,aes(x=group,y=ADO))+
+  geom_boxplot()
+
+#protein
+x<-expm[grep("HIF",rownames(expm)),]
+a<-data.frame("HIF1AN"=x)
+```
+
+
+
+# Scoreing
+## ssgsea
+```{r}
+x<-rnaexp1
+x[is.na(x)]<-0
+ssgsea<- gsva(x, sig,method='ssgsea', mx.diff=T, verbose=FALSE, parallel.sz=0)#mx.diff选项应该设置为TRUE
+expm5<-expm[,grep("5B|b",colnames(expm))]
+expm5[is.na(expm5)]<-0
+ssgsea.p<- gsva(expm5, sig,method='ssgsea', mx.diff=T, verbose=FALSE, parallel.sz=0)
+#which(x$SYMBOL%in%sig[[1]])
+colnames(ssgsea.p)<-paste("Pro_",colnames(ssgsea.p),sep="")
+```
+
+##sigPathway
+
+##singsocre
+```{r}
+up<-unique(sigKH$GeneSymbol[which(sigKH$direction=="up")])
+down<-unique(sigKH$GeneSymbol[which(sigKH$direction=="down")])
+down<-down[which(down%in%up==F)]
+
+library(singscore)
+x<-rnaexp1
+x[is.na(x)]<-0
+x<-x[which(duplicated(rownames(x))==F),]
+rankData <- rankGenes(x)
+ncores <- 1
+if(!exists("down")){
+  scoredf <- simpleScore(rankData, upSet = up)
+  plotRankDensity(rankData[,2,drop = FALSE], upSet = up,isInteractive = FALSE)
+permuteResult <-
+  generateNull(
+    upSet = up,
+    rankData = rankData,
+    subSamples = 1:5,
+    centerScore = TRUE,
+    knownDirection = TRUE,
+    B = 1000,
+    ncores = ncores,
+    seed = 1,
+    useBPPARAM = NULL
+  )
+}else{
+  scoredf <- simpleScore(rankData, upSet = up,downSet = down)
+    plotRankDensity(rankData[,2,drop = FALSE], upSet = up,downSet = down,isInteractive = FALSE)
+permuteResult <-
+  generateNull(
+    upSet = up,
+    downSet = down,
+    rankData = rankData,
+    #subSamples = 1:5,
+    centerScore = TRUE,
+    knownDirection = TRUE,
+    B = 1000,
+    ncores = ncores,
+    seed = 1,
+    useBPPARAM = NULL
+  )
+}
+tgfbAnnot <- data.frame(SampleID = rownames(scoredf),Type = NA)
+tgfbAnnot$Type<-samples1$group
+plotDispersion(scoredf,annot = tgfbAnnot$Type,isInteractive = T)
+pvals <- getPvals(permuteResult, scoredf)
+pvals
+#plotNull(permuteResult, scoredf, pvals, sampleNames = names(pvals)[1:length(pvals)])
+```
+
+
+# Plot
+## RNA plot
+### ssGSEA
+```{r}
+b<-data.frame(sample=colnames(ssgsea),group=samples1$group,time=samples1$t,project=as.factor(samples1$project))
+b<-cbind(b,t(as.data.frame.matrix(ssgsea)))
+
+ggplot(data=b,aes(x=time,y=Hypoxia,group=project,color=project,shape=group))+
+  theme_classic()+
+  geom_point(aes(color=project),size=2)+
+  scale_color_manual(values=levels(group.col1))+
+  scale_shape_manual(values=c(16,10))+ 
+  labs(#title="ssGSEA score of hypoxia",
+       x = "Time/hour",y = "ssGSEA Hypoxia score",col="RNA studies",shape="Group")+
+  geom_smooth(method=lm, se=FALSE, fullrange=F,alpha=0.3,linetype="dashed",linewidth=0.5 )+
+  theme(plot.title = element_text(hjust = 0.5))
+
+ggplot(data=b,aes(x=time,y=Pancan,group=project,color=project,shape=group))+
+  theme_classic()+
+  geom_point(aes(color=project),size=2)+
+  scale_color_manual(values=levels(group.col1))+
+  scale_shape_manual(values=c(16,10))+ 
+  labs(#title="ssGSEA score of hypoxia",
+       x = "Time/hour",y = "ssGSEA Hypoxia score",col="RNA studies",shape="Group")+
+  geom_smooth(method=lm, se=FALSE, fullrange=F,alpha=0.3,linetype="dashed",linewidth=0.5 )+
+  theme(plot.title = element_text(hjust = 0.5))
+
+#if(output=="T"){graph2ppt(width=4.4,height=3.6,file=paste0(ff,"/2.2_scatter.pptx"))}
+
+ggplot(b, aes(x=group,y=Pancan, fill=group)) + 
+  geom_boxplot(alpha=0.8) + 
+  scale_fill_manual(values = c("#40A0D8","#F89088")) + 
+  theme(legend.position = "none")+
+  labs(y="Hypoxia score",x="",fill="Group")+
+  theme_classic()
+
+#if(output=="T"){graph2ppt(width=3,height=3.6,file=paste0(ff,"/2.2_box.pptx"))}
+#grid.arrange( scatter,box,ncol=2, nrow=1, widths=c(4, 2), heights=c(3.6))
+```
+
+### singscore
+```{r}
+b<-data.frame(sample=samples1$sample,group=samples1$group,time=samples1$t,project=as.factor(samples1$project))
+b<-cbind(b,(as.data.frame(scoredf$TotalScore)))
+names(b)[5]<-"Hypoxia"
+
+ggplot(data=b,aes(x=time,y=Hypoxia,group=project,color=project,shape=group))+
+  theme_classic()+
+  geom_point(aes(color=project),size=2)+
+  scale_color_manual(values=levels(group.col1))+
+  scale_shape_manual(values=c(16,10))+ 
+  labs(title="singscore of hypoxia",
+       x = "Time/hour",y = "ssGSEA Hypoxia score",col="RNA studies",shape="Group")+
+  geom_smooth(method=lm, se=FALSE, fullrange=F,alpha=0.3,linetype="dashed",linewidth=0.5 )+
+  theme(plot.title = element_text(hjust = 0.5))
+```
+
+
+## protein plot
+```{r}
+a<-samples[grep("5B|b",samples$sample),]
+b<-data.frame(sample=colnames(ssgsea.p),group=a$group,time=a$t,project=as.factor(a$project))
+b$time<-b$time/60
+b<-cbind(b,t(as.data.frame.matrix(ssgsea.p)))
+
+ggplot(data=b,aes(x=time,y=Pancan,colour=time))+
+  theme_classic()+
+  geom_point(aes(color=time),size=2)+
+  scale_color_gradient(low = "#40A0D8", high = "#F89088")+
+  labs(#title="ssGSEA score of hypoxia in protein study",
+       x = "Time/hour",y = "ssGSEA Hypoxia score",col="Time")+
+  geom_smooth(method=lm, se=FALSE, fullrange=F,alpha=0.3,linetype="dashed",linewidth=0.5 )+
+  theme(plot.title = element_text(hjust = 0.5))
+#if(output=="T"){graph2pdf(width=4.4,height=3.6,file=paste0(ff,"/2.2_scatterP.pdf"))}
+```
+
+
+

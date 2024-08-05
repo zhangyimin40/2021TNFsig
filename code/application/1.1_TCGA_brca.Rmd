@@ -1,0 +1,305 @@
+---
+title: "Breast cancer, ruv normalised"
+output: html_notebook
+---
+# library
+```{r}
+ff<-"W:/2022Meta/Figure/application/TCGA"#figures
+tf<-"W:/2022Meta/Table/application/TCGA"#tables
+wd<-paste0("W:/2022Meta/Data")
+# ff<-"/home/users/allstaff/zhang.yim/2022Meta/Figure/application/TCGA"
+# wd<-"/home/users/allstaff/zhang.yim/2022Meta/Data"
+# tf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/application/TCGA"
+dir.create(ff,showWarnings = F)
+dir.create(tf,showWarnings = F)
+output<-"F"  #T or F
+
+#BiocManager::install(c("SummarizedExperiment","singscore","ggplot2","survival","survminer"，‘gprofiler2’))
+#remotes::install_github("omnideconv/immunedeconv")
+library(SummarizedExperiment)
+library(singscore)
+library(plotly)
+library(ggplot2)
+library(survival)
+library(survminer)
+library(immunedeconv)
+library(pheatmap)
+library(VennDiagram)
+library(export)
+```
+#BRCA
+##data
+```{r}
+brca<-readRDS(paste0(wd,"/TCGA/BRCA (Breast invasive carcinoma).rds"))
+brca_norm<-readRDS(paste0(wd,"/TCGA/TCGA_BRCA_RNAseqData_RUVIII_PRPS_Normalized.rds"))
+```
+
+```{r}
+load(paste0(wd,"/../signature/3signature_1.RData"))
+# big signature
+sig1=pr2$DEup
+sig2=pr2$DEdown
+
+breast<-assays(brca)[[2]]
+breast[1:5,1:5]
+dim(breast)
+dim(brca_norm)
+meta<-as.data.frame(colData(brca))
+```
+## singscore
+```{r}
+rankData <- rankGenes(breast)
+scoredf <- simpleScore(rankData, upSet = sig1,downSet = sig2)
+scoredf
+plotRankDensity(rankData[,2,drop = FALSE], upSet = sig1, 
+                downSet = sig2, isInteractive = FALSE)
+# Sample annotations
+plotDispersion(scoredf,annot = meta$project,isInteractive = FALSE)
+```
+## survival
+```{r}
+#scoredf<-read.csv(paste0(tf,"/1_tnfscore_tcga.csv"))
+ratio=0.25 #0-0.5
+surtab<-read.csv(paste0(wd,"/TCGA/survival.csv"))
+a<-match(meta$sample.id.a_mda,surtab$bcr_patient_barcode)
+meta<-cbind(meta,surtab[a,grep("OS|DSS|DFI|PFI",colnames(surtab))])
+meta1<-as.data.frame(meta)
+meta1$project<-"BRCA"
+disease<-as.factor(unique(meta1$project))
+meta1$score<-scoredf$TotalScore
+meta1$p<-scoredf$p
+meta1[,grep("time",names(meta1))]<-apply(meta1[,grep("time",names(meta1))],2,as.numeric)
+meta1[,grep("OS$|DSS$|DFI$|PFI$",names(meta1))]<-apply(meta1[,grep("OS$|DSS$|DFI$|PFI$",names(meta1))],2,as.numeric)
+meta1$project1<-gsub("TCGA-","",meta1$project)
+tcganame<-read.csv(paste0(wd,"/TCGA/tcganame.csv"))
+meta1$TCGAname<-tcganame[match(meta1$project1,tcganame[,1]),2]
+meta1$cluster<-""
+
+for(i in disease){
+  d=which(meta1$project==i)
+  s<-meta1$score[d]
+  d1<-d[order(s)[1:round(ratio*length(s))]]
+  d2<-d[order(s)[(round(ratio*length(s))+1):round((1-ratio)*length(s))]]
+  d3<-d[order(s)[(round((1-ratio)*length(s))+1):length(s)]]
+  meta1$cluster[d1]<-"low"
+  meta1$cluster[d3]<-"high"
+  meta1$cluster[d2]<-"medium"
+}
+
+```
+
+
+```{r}
+meta1$cluster<-""
+ratio=0.25
+for(i in disease){
+  d=which(meta1$project==i)
+  s<-meta1$score[d]
+  d1<-d[order(s)[1:round(ratio*length(s))]]
+  #d2<-d[order(s)[(round(ratio*length(s))+1):round((1-ratio)*length(s))]]
+  d3<-d[order(s)[(round((1-ratio)*length(s))+1):length(s)]]
+  meta1$cluster[d1]<-"low"
+  meta1$cluster[d3]<-"high"
+  #meta1$cluster[d2]<-"medium"
+}
+#use 0 as threshold
+# meta1$cluster[which(meta1$score<=0)]<-"low"
+# meta1$cluster[which(meta1$score>0)]<-"high"
+meta2<-meta1[meta1$cluster%in%c("high","low"),]
+```
+
+
+```{r}
+#生存分析
+k=0
+meta1$HR<-""
+HR<-c()
+P<-c()
+i="BRCA"
+  k=k+1
+  #print(k)
+d=which(meta2$project==i)
+  patient1<-meta2[d,]
+survi<-data.frame(Response=c('OS','PFI'),'HR'=0,'95%CI'=0,'Log-rankP'=0)
+if(length(unique(patient1$cluster))==1){next}
+x<-coxph(Surv(OS.time,OS)~cluster,data=patient1)
+survi[1,2]<-summary(x)$coefficients[[2]]
+survi[1,3]<-paste0(summary(x)$conf.int[[3]],'-',summary(x)$conf.int[[4]])
+survi[1,4]<-summary(x)$sctest[[3]]
+
+#OS生存曲线
+x1<-coxph(Surv(OS.time,OS)~cluster,data=patient1)
+summary(x1)
+x1<-survfit(Surv(OS.time,OS)~cluster,data=patient1)
+meta1$HR[which(meta1$project==i)]<-survi$HR[1]
+HR<-append(HR,survi$HR[1])
+names(HR)[length(HR)]<-i
+P<-append(P,survi[1,4])
+
+ggsurvplot(x1,data=patient1,title=paste0(gsub("TCGA-","",i),"-",tcganame[grep(gsub("TCGA-","",i),tcganame[,1]),2]),
+           pval = paste0('Log-rank P=',format(survi$Log.rankP[1],digits=2)),pval.size = 4,
+           legend.title="TNF score",
+           legend.labs =c(paste0("Top",ratio*100,"%(n=",length(which(patient1$cluster=="high")),")"), paste0("Bottom",ratio*100,"%(n=",length(which(patient1$cluster=="low")),")")),
+           conf.int=FALSE,
+           xlab='Days',palette=c("lightcoral","#377EB8")
+           )
+
+```
+
+## load TIL list
+```{r}
+data<-breast
+til1<-immunedeconv::deconvolute(data, "estimate") #slow
+til_list<-list("estimate"=as.data.frame(til1))
+meta1$HR<-as.numeric(meta1$HR)
+```
+
+## print everything
+```{r}
+  i=1
+  name<-names(til_list)[[i]]
+  tab<-til_list[[i]][,match(meta$Samples,names(til_list[[i]]))]
+  rownames(tab)<-til_list[[i]][,1]
+  for(j in 1:nrow(tab)){
+    d<-rownames(tab)[j]
+a<-meta1
+    a$score2<-unlist(tab[j,])
+    names(a)<-make.names(names(a),unique = T)
+  g<-ggplot(a,aes(x=score,y=score2,color="lightcoral"))+
+  geom_point(alpha=0.5)+
+  labs(y=paste(name,d,sep="_"),x="TNF score",title="BRCA")+
+  theme_classic()
+  
+  print(g)
+  }
+    
+```
+
+#BRCA_norm
+## singscore
+```{r}
+brca_norm<-brca_norm[,which(colnames(brca_norm)%in%meta$Samples==T)]
+meta<-meta[match(colnames(brca_norm),meta$Samples),]
+
+
+rankData <- rankGenes(brca_norm)
+scoredf <- simpleScore(rankData, upSet = sig1,downSet = sig2)
+scoredf
+plotRankDensity(rankData[,2,drop = FALSE], upSet = sig1, 
+                downSet = sig2, isInteractive = FALSE)
+# Sample annotations
+plotDispersion(scoredf,annot = meta$project,isInteractive = FALSE)
+```
+
+## survival
+```{r}
+#scoredf<-read.csv(paste0(tf,"/1_tnfscore_tcga.csv"))
+ratio=0.25 #0-0.5
+surtab<-read.csv(paste0(wd,"/TCGA/survival.csv"))
+a<-match(meta$sample.id.a_mda,surtab$bcr_patient_barcode)
+meta<-cbind(meta,surtab[a,grep("OS|DSS|DFI|PFI",colnames(surtab))])
+meta1<-as.data.frame(meta)
+meta1$project<-"BRCA"
+disease<-as.factor(unique(meta1$project))
+meta1$score<-scoredf$TotalScore
+meta1$p<-scoredf$p
+meta1[,grep("time",names(meta1))]<-apply(meta1[,grep("time",names(meta1))],2,as.numeric)
+meta1[,grep("OS$|DSS$|DFI$|PFI$",names(meta1))]<-apply(meta1[,grep("OS$|DSS$|DFI$|PFI$",names(meta1))],2,as.numeric)
+meta1$project1<-gsub("TCGA-","",meta1$project)
+tcganame<-read.csv(paste0(wd,"/TCGA/tcganame.csv"))
+meta1$TCGAname<-tcganame[match(meta1$project1,tcganame[,1]),2]
+meta1$cluster<-""
+
+for(i in disease){
+  d=which(meta1$project==i)
+  s<-meta1$score[d]
+  d1<-d[order(s)[1:round(ratio*length(s))]]
+  d2<-d[order(s)[(round(ratio*length(s))+1):round((1-ratio)*length(s))]]
+  d3<-d[order(s)[(round((1-ratio)*length(s))+1):length(s)]]
+  meta1$cluster[d1]<-"low"
+  meta1$cluster[d3]<-"high"
+  meta1$cluster[d2]<-"medium"
+}
+
+```
+
+
+```{r}
+meta1$cluster<-""
+ratio=0.25
+for(i in disease){
+  d=which(meta1$project==i)
+  s<-meta1$score[d]
+  d1<-d[order(s)[1:round(ratio*length(s))]]
+  #d2<-d[order(s)[(round(ratio*length(s))+1):round((1-ratio)*length(s))]]
+  d3<-d[order(s)[(round((1-ratio)*length(s))+1):length(s)]]
+  meta1$cluster[d1]<-"low"
+  meta1$cluster[d3]<-"high"
+}
+meta2<-meta1[meta1$cluster%in%c("high","low"),]
+```
+
+
+```{r}
+#生存分析
+k=0
+meta1$HR<-""
+HR<-c()
+P<-c()
+i="BRCA"
+  k=k+1
+  #print(k)
+d=which(meta2$project==i)
+  patient1<-meta2[d,]
+survi<-data.frame(Response=c('OS','PFI'),'HR'=0,'95%CI'=0,'Log-rankP'=0)
+if(length(unique(patient1$cluster))==1){next}
+x<-coxph(Surv(OS.time,OS)~cluster,data=patient1)
+survi[1,2]<-summary(x)$coefficients[[2]]
+survi[1,3]<-paste0(summary(x)$conf.int[[3]],'-',summary(x)$conf.int[[4]])
+survi[1,4]<-summary(x)$sctest[[3]]
+
+#OS生存曲线
+x1<-coxph(Surv(OS.time,OS)~cluster,data=patient1)
+summary(x1)
+x1<-survfit(Surv(OS.time,OS)~cluster,data=patient1)
+meta1$HR[which(meta1$project==i)]<-survi$HR[1]
+HR<-append(HR,survi$HR[1])
+names(HR)[length(HR)]<-i
+P<-append(P,survi[1,4])
+
+ggsurvplot(x1,data=patient1,title=paste0(gsub("TCGA-","",i),"-",tcganame[grep(gsub("TCGA-","",i),tcganame[,1]),2]),
+           pval = paste0('Log-rank P=',format(survi$Log.rankP[1],digits=2)),pval.size = 4,
+           legend.title="TNF score",
+           legend.labs =c(paste0("Top",ratio*100,"%(n=",length(which(patient1$cluster=="high")),")"), paste0("Bottom",ratio*100,"%(n=",length(which(patient1$cluster=="low")),")")),
+           conf.int=FALSE,
+           xlab='Days',palette=c("lightcoral","#377EB8")
+           )
+
+```
+
+## print everything
+```{r}
+data<-brca_norm
+til2<-immunedeconv::deconvolute(data, "estimate") #slow
+til_list<-list("estimate"=as.data.frame(til2))
+```
+
+```{r}
+  i=1
+  name<-names(til_list)[[i]]
+  tab<-til_list[[i]][,match(meta$Samples,names(til_list[[i]]))]
+  rownames(tab)<-til_list[[i]][,1]
+  for(j in 1:nrow(tab)){
+    d<-rownames(tab)[j]
+a<-meta1
+    a$score2<-unlist(tab[j,])
+    names(a)<-make.names(names(a),unique = T)
+  g<-ggplot(a,aes(x=score,y=score2,color="lightcoral"))+
+  geom_point(alpha=0.5)+
+  labs(y=paste(name,d,sep="_"),x="TNF score",title="BRCA")+
+  theme_classic()
+  
+  print(g)
+  }
+    
+```

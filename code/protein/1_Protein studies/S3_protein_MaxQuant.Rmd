@@ -1,0 +1,746 @@
+---
+title: "TNF Protein Study 3 TMT"
+author: zhang.yim
+date: 24/3/2023
+output:
+  prettydoc::html_pretty:
+   theme: leonids
+   highlight: github
+   toc: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(cache = TRUE, warnings=FALSE, echo=FALSE)
+```
+
+```{r}
+ff<-"W:/2022Meta/Figure/protein"#figures
+tf<-"W:/2022Meta/Table/protein"#tables
+wd<-"W:/2022Meta/Data/protein/3"
+# ff<-"/home/users/allstaff/zhang.yim/2022Meta/Figure/protein"
+# wd<-"/home/users/allstaff/zhang.yim/2022Meta/Data/protein/3"
+# tf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/protein"
+# wd<-"/Users/yumi/Downloads/protein/3"
+# tf<-paste0(wd,"/Table")
+# ff<-paste0(wd,"/Figure")
+dir.create(ff,showWarnings = F)
+dir.create(tf,showWarnings = F)
+omics="protein"
+software="MaxQuant"
+Projectno<-3
+output<-"T"  #T or F
+
+library(limma)
+#library(ComplexHeatmap)
+#library(MSstatsTMT)
+#library(preprocessCore)
+library(org.Hs.eg.db)
+library(clusterProfiler)
+library(ggplot2)
+library(palettetown)
+library(export)
+#"C:/Program Files/R/R-3.4.3/library"
+```
+
+
+# i limma
+# 1. Load data
+```{r}
+#https://www.bioconductor.org/packages/devel/bioc/vignettes/proDA/inst/doc/data-import.html#dep
+full_data <-read.delim(
+    paste0(wd,"/proteinGroups.txt"),
+    stringsAsFactors = FALSE
+)
+x<-nrow(full_data)
+print("filtering contamination, reverse, PTM only")
+full_data<-subset(full_data,full_data$Reverse!="+"&full_data$Potential.contaminant!="+"&Only.identified.by.site!="+") 
+y<-nrow(full_data)
+print(paste0(x,"-",y,"=",x-y," features filtered"))
+#6132
+full_data[,2]<-gsub(";.*","",full_data[,2])
+full_data[,2]<-gsub(".*sp[|]","",full_data[,2])
+full_data$gene_name<-sapply(full_data[,2],function(x){unlist(strsplit(x,"[|]"))[[2]]})
+full_data$gene_name<-gsub("[_].*","",full_data$gene_name)
+full_data[,2]<-sapply(full_data[,2],function(x){unlist(strsplit(x,"[|]"))[[1]]})
+x<-full_data[,duplicated(full_data,by="Majority.protein.IDs")]
+
+intensity_colnames <- grep("intensity.corrected\\.", colnames(full_data), value=TRUE)
+# Create matrix which only contains the intensity columns
+data <- as.matrix(full_data[, intensity_colnames])[,1:7]
+colnames(data) <- c(paste(rep("Control",4),1:4,sep=""),
+                    paste(rep("TNF",3),1:3,sep=""))
+# Code missing values explicitly as NA
+#data[data == 0] <- NA
+# log transformation to account for mean-variance relation
+rownames(data)<-full_data$Majority.protein.IDs
+# Overview of data
+head(data)
+```
+
+## metadata
+```{r}
+samples<-read.csv(paste0(wd,"/../Sample_info.csv"),header=T)
+samples <- subset(samples, project==Projectno)
+samples$t<-samples$time
+samples$time<-as.factor(samples$time)
+time_point<-levels(samples$time)
+samples$time<-as.character(samples$time)
+for (i in 1:length(time_point)) {
+  samples$time[which(samples$time==time_point[i])]<-paste0("t",i-1)
+}
+colnames(data)<-samples$sample
+```
+
+## anno
+```{r}
+anno <- data.frame(uniprot=full_data$Majority.protein.IDs,
+                   EntrezID=NA,gene_name=NA)
+x<-bitr(anno$uniprot, fromType="UNIPROT", toType="ENTREZID", OrgDb="org.Hs.eg.db")
+y<-bitr(anno$uniprot, fromType="UNIPROT", toType="SYMBOL", OrgDb="org.Hs.eg.db")
+
+anno$EntrezID<-x$ENTREZID[match(anno$uniprot,x$UNIPROT)]
+anno$gene_name<-y$SYMBOL[match(anno$uniprot,y$UNIPROT)]
+```
+
+
+```{r}
+#define group and colors
+group <- as.factor(samples$group)
+group.col <- group
+levels(group.col) <- pokepal(pokemon = 137, spread = nlevels(group))
+#levels(group.col) <- palette.colors(n=nlevels(group), palette = "Tableau 10")
+time<-as.factor(samples$time)
+```
+
+# 1. visualize
+
+## proteins per sample
+```{r}
+x<-colSums(data!=0)
+y<-data.frame(sample=as.factor(samples$sample),ProteinNo=x,group=samples$group)
+
+ggplot(y,aes(x=sample,y=ProteinNo,fill=group))+
+  geom_bar( stat="identity")+
+  labs(x="",y="Numbers of proteins",title="Proteins per sample")+
+  scale_fill_manual(values=levels(group.col))+
+  theme_classic()+theme(legend.position="top")+
+  theme(plot.title = element_text(hjust = 0.5))+ theme(legend.position="right")
+```
+
+
+
+
+## NA proportion
+```{r}
+# level of missing values
+zero<-apply(data,2,function(x){sum(x==0)/length(x)})
+barplot(zero, names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)
+if(output=="T"){graph2ppt(width=3,height=3,file=paste0(ff,"/1_NA",Projectno,".pptx"))}
+```
+## intensities of NA
+```{r}
+x<-log2(as.numeric(data[which(rowSums(data==0)==0),]))
+y<-as.numeric(data[which(rowSums(data==0)>0),])
+y<-y[y!=0]
+y<-log2(y)
+naplot<-data.frame("Missing"=c(c(rep("F",length(x)),c(rep("T",length(y))))),"Intensity"=c(x,y))
+
+ggplot(naplot, aes(x=Intensity, fill=Missing)) +
+  geom_histogram( position="identity",alpha=0.5)+
+  #geom_density(alpha=.5)+
+  labs(x="Intensities of proteins with and without NA",y="")+
+  scale_fill_manual(values=levels(group.col))+
+  theme_classic()+theme(legend.position="top")
+```
+
+
+## density plot
+```{r}
+plotDensities(log2(data),legend = "topright",group=group,col=levels(group.col))
+if(output=="T"){graph2ppt(width=3,height=3,file=paste0(ff,"/1_density",Projectno,".pptx"))}
+for(i in levels(group)){
+  plotDensities(log2(data)[,group==i], legend = "topright", main=i)
+}
+```
+
+
+
+# 2. Filtering
+## elist
+```{r}
+E <- new("EListRaw",list(E=data,genes=anno))
+E
+```
+
+## filter
+
+```{r}
+#filter based on numbers of samples with expression. at least 3 for each group
+E_filtered<-E
+E_filtered$E <- as.data.frame(data[complete.cases(data[,5:7]),])
+x<-apply(E_filtered$E,1,function(x) sum(x==0)<=7)
+E_filtered<-E_filtered[x,] #6113
+print(paste0("Filter 1 removed ",nrow(data)-nrow(E_filtered)," features"))
+
+#filter based on coefficient of variance filter out the last 5% of proteins
+# thres <- 0
+# cv <- apply(E_filtered$E,1,function(data) sd(data) / mean(data)*100)
+# plot(density(cv))
+# n<-order(cv)[1:round(length(cv)*thres)]
+# E_filtered <- E_filtered [-n,]
+# print(paste0("Filter 2 removed ",round(length(cv)*thres)," features"))
+# cv_filtered <- apply(E_filtered$E ,1,function(data) sd(data) / mean(data)*100)
+# plot(density(cv_filtered))
+```
+
+## lib size
+```{r}
+#plot library size
+lib.size<-apply(E_filtered$E,2,function(x) sum(x,na.rm=T))
+barplot(lib.size,las=2, cex.names = 0.7,
+ ylab="Library Size", names = colnames(data),
+ col=as.character(group.col),
+ args.legend = list(x = "topright",cex = 0.7, bty = "n"))
+if(output=="T"){graph2ppt(width=3,height=3,file=paste0(ff,"/1_libsize",Projectno,".pptx"))}
+```
+## missing values
+```{r}
+E_filtered$E[E_filtered$E == 0] <- NA
+```
+
+# 3. Normalization
+```{r}
+#par(mfrow=c(1,1))
+boxplot(E_filtered$E^(0.2), names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)
+if(output=="T"){graph2ppt(width=2,height=4,file=paste0(ff,"/1_box",Projectno,".pptx"))}
+E_norm <- normalizeBetweenArrays(E_filtered, method="quantile") #this function will log 2 the ElistRaw data
+boxplot(E_norm$E, names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)
+if(output=="T"){graph2ppt(width=2,height=4,file=paste0(ff,"/1_boxN",Projectno,".pptx"))}
+
+x<-E_norm$E[,5:7]-E_norm$E[,1:3]
+boxplot(x, names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)
+if(output=="T"){write.csv(x,paste0(tf,"/1_logRatio",Projectno,".csv"))}
+if(output=="T"){write.csv(E_norm$E,paste0(tf,"/1_log2Int",Projectno,".csv"))}
+```
+## median normalization
+```{r,eval=F}
+# library(proDA)
+# x<-median_normalization(E_norm$E)
+#library(PhosR)
+#z<-medianScaling(z,scale=F)
+#library(MSnbase)  #normalise()
+z<-normalise(E_norm$E,"center.median")
+z<-scale(E_norm$E,center=T,scale=T)
+boxplot(z, names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)
+#if(output=="T"){write.csv(z,paste0(tf,"/1_log2Int",Projectno,".csv"))}
+```
+
+
+## check normality
+```{r}
+library(dplyr)
+x<-E_norm$E[is.na(E_norm$E)==F]
+shapiro.test(sample(x,5000))
+```
+
+## MDS
+```{r}
+plotMDS(E_norm$E,col=as.character(group.col))
+if(output=="T"){graph2ppt(width=3,height=3,file=paste0(ff,"/1_MDS",Projectno,".pptx"))}
+```
+
+## BCV
+```{r}
+design<-model.matrix(~0+time)
+```
+
+```{r BCV,eval=F}
+x<-E
+x$E[is.na(x$E)]<-0
+y<-DGEList(counts=x, genes=x$genes,group=samples$time,samples = samples)
+Disp<-estimateDisp(y, design, robust=TRUE)
+plotBCV(Disp)
+table(Disp$prior.df==min(Disp$prior.df))
+
+top_BCV<-order(Disp$prior.df)[1:10]
+BCV_name<-Disp$genes$gene_name[top_BCV]
+BCV_x<-Disp$AveLogCPM[top_BCV]
+BCV_y<-sqrt(Disp$tagwise.dispersion[top_BCV])#standard deviation in object but variation in BCV plot
+plotBCV(Disp)
+points(BCV_x,BCV_y,col="red",pch=19,cex=1)
+text(BCV_x,BCV_y,BCV_name,pos=4)
+z<-Disp$genes[top_BCV,]
+z
+```
+
+## heatmap
+```{r}
+x<-E_norm$E
+x<-x[complete.cases(x),]
+coolmap(x
+        #col=colorRampPalette(c("#40A0D8","white","#F89088"))(50)
+)
+if(output=="T"){graph2pdf(width=4,height=4,file=paste0(ff,"/1_heat",Projectno,".pdf"))}
+colSums(is.na(E_norm$E))
+```
+
+
+# 4. DE
+## 4.1 limma
+```{r}
+#E_norm$E[which(rowSums(is.na(E_norm$E))>0),]
+#plotDensities(E_norm$E)
+#E_norm<-E_norm[complete.cases(E_norm$E),]
+
+design<-model.matrix(~0+time)
+#use limma-trend pipeline
+design
+weight<-arrayWeights(E_norm$E,design) #>1 upweighted high variability in treated samples, downweight highly variable samples
+
+#fit <- lmFit(E_norm$E, design, weights = weight)
+fit <- lmFit(E_norm$E, design)
+fit$genes<-E_norm$genes
+
+if(length(time_point)==3){
+contrast<-makeContrasts(t1vst0=timet1-timet0,
+                        t2vst0=timet2-timet0,
+                          levels = design)}else if (length(time_point)==2){
+contrast<-makeContrasts(t1vst0=timet1-timet0,
+                          levels = design)}
+
+contrast
+fit_cont <- contrasts.fit(fit,contrast)
+fit_cont <- eBayes(fit_cont, trend=F,robust=T)#robust---variable genes,trend----
+plotSA(fit_cont)
+DT <- decideTests(fit_cont)
+x<-summary(DT)
+x
+if(output=="T"){write.csv(x,paste0(tf,"/2_DEsum",Projectno,".csv"))}
+
+topTable(fit_cont)
+
+#de genelist
+DE_res<-list()
+DE_genelist<-data.frame()
+for(i in 1:(length(time_point)-1)){
+  DE_res<-append(DE_res,list(topTable(fit_cont, coef = colnames(fit_cont$coefficients)[i], n=Inf)))
+  DE_res[[i]]$Comparison<-colnames(contrast)[i]
+  DE_genelist<-rbind(DE_genelist,subset(DE_res[[i]],adj.P.Val<0.05))
+}
+names(DE_res)<-colnames(contrast)
+if(output=="T"){write.csv(DE_genelist,paste0(tf,"/1_DEgenelist",Projectno,"_",omics,"_",software,".csv"))}
+
+
+#all gene list
+DE_res<-list()
+DE_genelist1<-data.frame()
+for(i in 1:(length(time_point)-1)){
+  DE_res<-append(DE_res,list(topTable(fit_cont, coef = colnames(fit_cont$coefficients)[i], n=Inf)))
+  DE_res[[i]]$Comparison<-colnames(contrast)[i]
+  DE_genelist1<-rbind(DE_genelist1,DE_res[[i]])
+}
+names(DE_res)<-colnames(contrast)
+if(output=="T"){write.csv(DE_genelist1,paste0(tf,"/2_DEgenelist_all",Projectno,".csv"))}
+```
+## RP
+```{r}
+cd<-"W:/2022Meta/code/protein"
+source(paste0(cd,"/rp.R"))
+rpres<-rp(E_norm$E)
+
+#source(paste0(cd,"/LimmaRankProd.R"))
+#rpres2<-as.data.frame(LimmaRankProd(E_norm$E[complete.cases(E_norm$E),],Rep=c(1,1,1,1,2,2,2))[[1]])
+#names(rpres2)<-c("p.t","p.limma","p.rp","logFC")
+if(output=="T"){write.csv(rpres,paste0(tf,"/2_PR",Projectno,".csv"))}
+```
+
+## singscore
+```{r，eval=F}
+library(singscore)
+rankData <- rankGenes(E_norm$E)
+scoredf <- simpleScore(rankData,upSet=NULL)
+scoredf
+```
+
+## 4.2 compare paper result
+```{r}
+#logfc
+paper<-read.csv(paste0(wd,"/3_protein_supp.csv"))
+tcol<-grep("TTEST.p.value.$",names(paper))
+paper_sig<-paper[which(paper[,tcol]<0.05),]
+expcol<-grep("^DMSO.|^TNF",names(paper))
+idcol<-grep("protein_name$",names(paper))
+fccol<-grep("^Log2.TNF",names(paper))
+
+fc1<-data.frame(uniprot=DE_genelist1$uniprot,fc=DE_genelist1$logFC)
+fc2<-data.frame(uniprot=paper[,idcol],fc=paper[,fccol])
+logfc<-merge(fc1,fc2,by=1)
+names(logfc)<-c("uniprot","MQ","paper")
+logfc2<-reshape2::melt(logfc)
+
+ggplot(logfc2, aes(x=value, fill=variable)) +
+  geom_histogram( position="identity",alpha=0.6)+
+  #scale_fill_brewer(palette="Accent") + 
+  scale_fill_manual(values=c(pokepal(pokemon = 137, spread =2 )))+
+  theme_classic()+theme(legend.position="top")
+```
+
+```{r}
+# corrrelation of log intensity
+paperexp<-cbind(uniprot=paper[,idcol],paper[,expcol])
+mqexp<-cbind(uniprot=E_norm$genes$uniprot,E_norm$E)
+exp<-merge(paperexp,mqexp,by=1)[,-1]
+library("PerformanceAnalytics")
+exp<-apply(exp,2,as.numeric)
+chart.Correlation(exp, histogram=TRUE, pch=19)
+```
+
+```{r}
+#volcano. log2fc-logP
+volcano1<-data.frame(uniprot=DE_genelist1$uniprot,fc=DE_genelist1$logFC,P=DE_genelist1$adj.P.Val,study="Raw",paper="Unsig",label=NA)
+volcano1$paper[which(volcano1$uniprot%in%paper_sig[,idcol])]<-"Sig"
+toppaper<-paper_sig[order(paper_sig[,tcol])[1:10],idcol]
+volcano1$label[which(volcano1$uniprot%in%toppaper)] <- DE_genelist1$gene_name[which(volcano1$uniprot%in%toppaper)]
+
+volcano2<-data.frame(uniprot=paper[,idcol],fc=paper[,fccol],P=paper[,tcol],study="Paper")
+#vol<-rbind(volcano1,volcano2)
+
+library(ggrepel)
+ggplot(data=volcano1, aes(x=fc, y=-log10(P), col=paper, label=label)) + 
+  geom_point(alpha=0.8) + 
+  labs(x="Log2 Fold Change",y="-log10(P.adj)",title="Paper sig result in MQ")+
+        theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5))+
+  geom_text_repel() +
+  scale_color_manual(values=c("red","grey")) +
+  #geom_vline(xintercept=c(-1, 1), col="red") +
+  geom_hline(yintercept=-log10(0.05), col="black")
+```
+```{r}
+#mean-sd
+volcano1$mean<-rowMeans(E_norm$E)
+volcano1$sd<-apply(E_norm$E,1,sd)
+
+ggplot(data=volcano1,aes(x=mean,y=sd,color=paper,label=label))+ 
+  geom_point() + 
+  labs(x="Mean",y="SD",title="Paper sig result in MQ")+
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5))+
+  geom_text_repel() +
+  scale_color_manual(values=c("red","grey"))
+```
+```{r}
+# correlation of P
+volcano1$P0<-DE_genelist1$P.Value
+volcano1$P.paper<-paper[match(volcano1$uniprot,paper[,idcol]),tcol]
+volcano1$rank1<-order(volcano1$P0)
+volcano1$rank2<-order(volcano1$P.paper)
+cor.test(volcano1$rank1,volcano1$rank2)
+
+x<-volcano1$rank1[which(volcano1$paper=="Sig")] #1297
+y<-volcano1$rank1[which(volcano1$paper=="Unsig")] #3277
+ggplot(volcano1, aes(x=rank1, fill=paper)) +
+  geom_histogram( position="identity",alpha=0.5)+
+  labs(x="Rnak of P.MQ",y="")+
+  scale_fill_manual(values=c(pokepal(pokemon = 193, spread =2 )))+
+  theme_classic()+theme(legend.position="top")
+#pokedex('Jigglypuff')
+```
+### Meta
+```{r,eval=F}
+## method 1 MetaMSD
+x<-data.frame(volcano1[,c(1:3)])
+y<-data.frame(volcano2[,c(1:3)])
+write.table(x,file=paste0(wd,"/MQ_paper/input/Dataset1.txt"),quote = F,row.names = F)
+write.table(y,file=paste0(wd,"/MQ_paper/input/Dataset2.txt"),quote = F,row.names = F)
+# run linux command on the server
+```
+
+```{r,eval=F}
+## method 2 rank product - rank statistics -log(P) with direction
+x<-data.frame(volcano1[,c(1:3)])
+x$P<- -log(x$P)
+x$P[which(x$fc<0)]<-(-1)*x$P[which(x$fc<0)]
+y<-data.frame(volcano2[,c(1:3)])
+y$P<- -log(y$P)
+y$P[which(y$fc<0)]<-(-1)*y$P[which(y$fc<0)]
+z<-merge(x[,c(1,3)],y[,c(1,3)],by=1)
+rpinput<-as.matrix(z[,2:3])
+rownames(rpinput)<-make.names(z$uniprot,unique=T)# -logP with direction
+
+rp<-function(RPMAData){
+  output<-as.data.frame(matrix(nrow=nrow(RPMAData),ncol=4))
+  names(output)<-c("P,up","P.down","P","P.adj")
+  
+  RPMAownUp_pvalues<-RPMAownDown_pvalues<-NULL
+  RP.own<-0
+  Rank<-NULL
+  RankNAs<-0
+  d<-ncol(RPMAData)
+        for (r in 1:ncol(RPMAData)) { #对每个replicate计算
+          Rank[[r]]<-rank(RPMAData[,r],na.last="keep")/(sum(!is.na(RPMAData[,r]))+1) #取出一列数据，计算每个蛋白的排名比例
+          names(Rank[[r]]) <-rownames(RPMAData) #给每个数据命名蛋白质
+          Rank[[r]][is.na(Rank[[r]])]<-1 #na值的rank值是1，也就是最大值
+          RP.own<-RP.own+log(Rank[[r]]) #计算log e以后的rank值，做加法
+          RankNAs<-RankNAs+sum(Rank[[r]]>1) #计算na的个数
+        }
+        RP.own<-exp(RP.own) #e的x次方
+        RPownCorr<- -log(RP.own) #计算-log的值
+        RPMAownUp_pvalues<-c(RPMAownUp_pvalues,pgamma(RPownCorr,d)) #计算P值。RPownCorr这个和符合gamma分布,d代表gamma分布的shape
+        RP.own<-0
+        Rank<-NULL
+        RankNAs<-0
+        for (r in 1:ncol(RPMAData)) { #刚才计算的是up的rank，现在计算倒过来down的rank的P值
+          Rank[[r]]<-rank(-RPMAData[,r],na.last="keep")/(sum(!is.na(RPMAData[,r]))+1)
+          names(Rank[[r]]) <-rownames(RPMAData)
+          Rank[[r]][is.na(Rank[[r]])]<-1
+          RP.own<-RP.own+log(Rank[[r]])
+          RankNAs<-RankNAs+sum(Rank[[r]]>1)
+        }
+        RP.own<-exp(RP.own)
+        RPownCorr<- -log(RP.own)
+        RPMAownDown_pvalues<-c(RPMAownDown_pvalues,pgamma(RPownCorr,d))
+  RPMAown_pvalues<-2*apply(cbind(RPMAownDown_pvalues,RPMAownUp_pvalues),1,min)#对于up和down的P值*2选最小值
+    RPMAown_pvalues[RPMAown_pvalues>1]<-1
+    
+    output<-data.frame(P.up=RPMAownUp_pvalues,P.down=RPMAownDown_pvalues,P=RPMAown_pvalues,P.adj=p.adjust(RPMAown_pvalues))
+    return(output)
+}
+rpres<-rp(rpinput)
+```
+
+```{r,eval=F}
+## method 3 Fisher test-combine P values
+x<-data.frame(volcano1[,c(1:3)])
+y<-data.frame(volcano2[,c(1:3)])
+z<-merge(x,y,by=1)
+z$P<-apply(z[,c(3,5)],1,fisher.test)
+```
+
+## 4.3 (RolDE). DEqMS
+```{r, eval=F}
+BiocManager::install("DEqMS")
+library(DEqMS)
+
+url <- "https://ftp.ebi.ac.uk/pride-archive/2016/06/PXD004163/Yan_miR_Protein_table.flatprottable.txt"
+download.file(url, destfile = "./miR_Proteintable.txt",method = "auto")
+
+df.prot = read.table("miR_Proteintable.txt",stringsAsFactors = FALSE,
+                     header = TRUE, quote = "", comment.char = "",sep = "\t")
+TMT_columns = seq(15,33,2)
+dat = df.prot[df.prot$miR.FASP_q.value<0.01,TMT_columns]
+rownames(dat) = df.prot[df.prot$miR.FASP_q.value<0.01,]$Protein.accession
+dat.log = log2(dat)
+#remove rows with NAs
+dat.log = na.omit(dat.log)
+
+cond = as.factor(c("ctrl","miR191","miR372","miR519","ctrl",
+"miR372","miR519","ctrl","miR191","miR372"))
+
+# The function model.matrix is used to generate the design matrix
+design = model.matrix(~0+cond) # 0 means no intercept for the linear model
+colnames(design) = gsub("cond","",colnames(design))
+x <- c("miR372-ctrl","miR519-ctrl","miR191-ctrl",
+       "miR372-miR519","miR372-miR191","miR519-miR191")
+contrast =  makeContrasts(contrasts=x,levels=design)
+fit1 <- lmFit(dat.log, design)
+fit2 <- contrasts.fit(fit1,contrasts = contrast)
+fit3 <- eBayes(fit2)
+
+library(matrixStats)
+count_columns = seq(16,34,2)
+psm.count.table = data.frame(count = rowMins(
+  as.matrix(df.prot[,count_columns])), row.names =  df.prot$Protein.accession)
+fit3$count = psm.count.table[rownames(fit3$coefficients),"count"]
+fit4 = spectraCounteBayes(fit3)
+```
+
+
+
+# 5. Pathway
+```{r,eval=F}
+## Pathway analysis
+### GO
+go_all<-data.frame()
+for(i in 1:(length(time_point)-1)){
+  go_res<-goana(fit_cont,species = "Hs",geneid=fit_cont$genes$EntrezID,coef=colnames(contrast)[i])
+  go_res$Comparison=colnames(contrast)[i]
+  go_all<-rbind(go_all,go_res)
+}
+go_all$project<-Projectno
+go_all<-subset(go_all,P.Up<0.05|P.Down<0.05)
+
+if(output=="T"){write.csv(go_all,paste0(tf,"/3_GO",Projectno,".csv"))}
+```
+
+
+```{r,eval=F}
+go_all$direction<-"Up"
+go_all$direction[which(go_all$P.Down<0.05)]<-"Down"
+go_all$direction[which(go_all$P.Down<0.05&go_all$P.Up<0.05)]<-"Both"
+go_all$Gene_ratio<-0
+go_all$Gene_ratio[which(go_all$P.Down<0.05)]<-go_all$Down[which(go_all$P.Down<0.05)]/go_all$N[which(go_all$P.Down<0.05)]
+go_all$Gene_ratio[which(go_all$P.Up<0.05)]<-go_all$Up[which(go_all$P.Up<0.05)]/go_all$N[which(go_all$P.Up<0.05)]
+go_all$P<-apply(go_all[,which(names(go_all)%in%c("P.Up","P.Down"))],1,min)
+go_all<-arrange(go_all,P)
+go_all$Term<-factor(go_all$Term,levels=unique(go_all$Term))
+gotab<-go_all[unique(order(go_all$P.Up)[1:10],order(go_all$P.Down)[1:10]),]
+gotab$P<-rowMin(as.matrix(gotab[,6:7]))
+gotab$logP<- -log10(gotab$P)
+ggplot(gotab,aes(y=logP,x=Term,fill=direction))+
+  geom_bar(stat="identity")+
+  ylab("-logP")+
+  scale_fill_manual(values= c("Up" = "coral1",
+                               "Down" = "darkolivegreen3"))+
+  coord_flip()+
+  theme_classic()
+```
+
+```{r,eval=F}
+kegg_all<-data.frame()
+for(i in 1:(length(time_point)-1)){
+  kegg_res<-kegga(fit_cont,species = "Hs",geneid=fit_cont$genes$EntrezID,coef=colnames(contrast)[i])
+  kegg_res$Comparison=colnames(contrast)[i]
+  kegg_all<-rbind(kegg_all,kegg_res)
+}
+kegg_all$project<-Projectno
+kegg_all<-subset(kegg_all,P.Up<0.05|P.Down<0.05)
+
+if(output=="T"){write.csv(kegg_all,paste0(tf,"/3_KEGG",Projectno,".csv"))}
+```
+
+
+```{r,eval=F}
+kegg_all<-subset(kegg_all,P.Up<0.05|P.Down<0.05)
+kegg_all$Pathway<-rownames(kegg_all)
+kegg_all$direction<-"Up"
+kegg_all$direction[which(kegg_all$P.Down<0.05)]<-"Down"
+kegg_all$direction[which(kegg_all$P.Down<0.05&kegg_all$P.Up<0.05)]<-"Both"
+kegg_all$Gene_ratio<-0
+kegg_all$Gene_ratio[which(kegg_all$P.Down<0.05)]<-kegg_all$Down[which(kegg_all$P.Down<0.05)]/kegg_all$N[which(kegg_all$P.Down<0.05)]
+kegg_all$Gene_ratio[which(kegg_all$P.Up<0.05)]<-kegg_all$Up[which(kegg_all$P.Up<0.05)]/kegg_all$N[which(kegg_all$P.Up<0.05)]
+kegg_all$P<-apply(kegg_all[,which(names(kegg_all)%in%c("P.Up","P.Down"))],1,min)
+kegg_all<-arrange(kegg_all,P)
+kegg_all$Pathway<-factor(kegg_all$Pathway,levels=unique(kegg_all$Pathway))
+gotab<-kegg_all[unique(order(kegg_all$P.Up)[1:10],order(kegg_all$P.Down)[1:10]),]
+gotab$P<-rowMin(as.matrix(gotab[,5:6]))
+gotab$logP<- -log10(gotab$P)
+ggplot(gotab,aes(y=logP,x=Pathway,fill=direction))+
+  geom_bar(stat="identity")+
+  ylab("-logP")+
+  scale_fill_manual(values= c("Up" = "coral1",
+                               "Down" = "darkolivegreen3"))+
+  coord_flip()+
+  theme_classic()
+```
+
+## two-tailed GSEA
+```{r}
+
+
+```
+
+
+
+# ii DEP
+```{r, eval=F}
+library(DEP)
+# Need example data
+TMTdata <- example_data
+Exp_Design <- example_Exp_Design
+
+# The wrapper function performs the full analysis
+TMTdata_results <- TMT(TMTdata, expdesign = Exp_Design, fun = "MinProb",
+    type = "control", control = "Control", alpha = 0.05, lfc = 1)
+```
+
+
+
+#iii proteus pipeline -- protein level less liable -- peptide level analysis
+```{r,eval=FALSE}
+devtools::install_github("bartongroup/proteusLabelFree")
+devtools::install_github("bartongroup/proteusTMT")
+devtools::install_github("bartongroup/proteusSILAC")
+devtools::install_github("bartongroup/Proteus", build_opts= c("--no-resave-data", "--no-manual"), build_vignettes=F)
+```
+
+```{r, eval=F}
+# read evidence
+library(proteusTMT)
+library(proteus)
+measCols <- paste0("Reporter intensity ", 1:10)
+names(measCols) <- paste0("reporter_", 1:10)
+str(as.list(measCols))
+evi <- readEvidenceFile(paste0(wd,"/evidence.txt"), measure.cols=measCols)
+evi<-evi[,1:16]
+head(evi)
+measCols <- paste0("Reporter intensity ", 1:7)
+names(measCols) <- paste0("reporter_", 1:7)
+```
+
+```{r, eval=F}
+#read meta
+meta <- samples
+meta$experiment <-"main"
+meta$measure <- paste(rep("Reporter intensity ",7),c(1:7),sep="")
+meta$condition<-meta$group
+meta
+```
+##1. peptide data
+```{r, eval=F}
+#make peptide dataset
+pepdat <- makePeptideTable(evi, meta, measure.cols=measCols, aggregate.fun=aggregateMedian, experiment.type="TMT")
+summary(pepdat)
+```
+
+```{r, eval=F}
+plotCount(pepdat)
+```
+
+
+##2. protein data
+```{r, eval=F}
+prodat <- makeProteinTable(pepdat, aggregate.fun=aggregateHifly, hifly=3)
+```
+
+```{r, eval=F}
+summary(prodat)
+```
+### normalize
+```{r, eval=F}
+prodat.norm <- normalizeTMT(prodat)
+plotSampleDistributions(prodat, fill="replicate") #+ labs(title="Before")
+plotSampleDistributions(prodat.norm, log.scale=FALSE, fill="replicate") #+ labs(title="After")
+```
+
+
+### clustering
+```{r, eval=F}
+plotClustering(prodat.norm)
+```
+### DE analysis
+```{r, eval=F}
+res <- limmaDE(prodat.norm, conditions=c("Control", "Treated"))
+plotPdist(res)
+```
+
+```{r, eval=F}
+res <- res[order(res$adj.P.Val),]
+head(res)
+```
+
+```{r, eval=F}
+prot <- as.character(res$protein[1])
+plotIntensities(prodat.norm, id=prot)
+```
+
+#iv Eatomics
+```{r, eval=F}
+library(shiny)
+library(devtools)
+#devtools::install_github('sfirke/janitor')
+runUrl("https://github.com/Millchmaedchen/Eatomics/archive/master.zip", subdir = "R")
+
+```
+
+

@@ -1,0 +1,689 @@
+---
+title: "PR method"
+output: html_notebook
+---
+
+#1 Load data
+```{r}
+ff<-"W:/2022Meta/Figure/RNA"#figures
+tf<-"W:/2022Meta/Table/RNA"#tables
+wd<-"W:/2022Meta/Data/RNA"
+#tf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/RNA"#tables
+#wd<-"/home/users/allstaff/zhang.yim/2022Meta/Data/RNA/"
+outputPPT<-"F"  #T or F
+project1<-c(2,4,5,6,7,8,10,11) #projects with only 1 time point
+project2<-c(1,3,9) #those with 2 time points
+project<-c(project1,project2)
+short<-paste("Project",c("1-t1",2,"3-t1",4,5,6,"1-t2",7),sep="")
+long<-paste("Project",c(8,"9-t1","3-t2",10,11,"9-t2"),sep="")
+t=0.01
+
+library(ggplot2,quietly = T)
+library(export,quietly = T)
+library(foreach)
+library(clusterProfiler,quietly = T)
+library(org.Hs.eg.db,quietly = T)
+library(dplyr,quietly = T)
+library(gplots,quietly = T)
+#library(vissE,quietly = T)
+library(simplifyEnrichment,quietly = T)
+library(UpSetR)
+library(maditr)
+```
+
+## combine gene lists
+```{r}
+#combine all de gene lists
+delist<-data.frame()
+for(x in project){
+  y<-read.csv(paste0(tf,"/2_DEgenelist_all",x,".csv"))
+  y$project<-x
+  delist<-rbind(delist,y)
+}
+
+#list
+DElist <- list()
+for(i in project1){
+  DElist<-append(DElist,list(unique(delist[which(delist$project==i),])))
+}
+names(DElist)<-paste0("Project",project1)
+
+for (i in project2) {
+  y<-subset(delist,project==i)
+  t1<-unique(delist$Comparison[which(delist$project==i)])[1]
+  t2<-unique(delist$Comparison[which(delist$project==i)])[2]
+  DElist<-append(DElist,list(unique(y[which(y$Comparison==t1),])))
+  DElist<-append(DElist,list(unique(y[which(y$Comparison==t2),])))
+  names(DElist)
+}
+names(DElist)[(length(project1)+1):length(DElist)]<-paste0(rep(paste0("Project",project2),each=2),rep(c("-t1","-t2"),time=length(project2)))
+#short and long
+DEshort<-list()
+for(i in 1:length(short)){
+  DEshort<-append(DEshort,list(DElist[[which(names(DElist)==short[i])]]))
+}
+names(DEshort)<-short
+  
+DElong<-list()
+for(i in 1:length(long)){
+  DElong<-append(DElong,list(DElist[[which(names(DElist)==long[i])]]))
+}
+names(DElong)<-long
+```
+
+## write up and down-regulated gene list
+```{r, eval=FALSE}
+#up and down list
+DEup<-list()
+for(i in 1:length(DElist)){
+  x<-subset(DElist[[i]],logFC>0)
+  DEup<-append(DEup,list(x[order(x$t,decreasing = T),]))
+}
+names(DEup)<-names(DElist)
+
+DEup_short<-list()
+for(i in 1:length(DEup)){
+  if(names(DEup)[i]%in%short){DEup_short<-append(DEup_short,list(DEup[[i]]))}
+}
+names(DEup_short)<-names(DEup)[which(names(DEup)%in%short)]
+
+DEup_long<-list()
+for(i in 1:length(DEup)){
+  if(names(DEup)[i]%in%long){DEup_long<-append(DEup_long,list(DEup[[i]]))}
+}
+names(DEup_long)<-names(DEup)[which(names(DEup)%in%long)]
+
+#down
+DEdown<-list()
+for(i in 1:length(DElist)){
+  x<-subset(DElist[[i]],logFC< 0)
+  DEdown<-append(DEdown,list(x[order(x$t,decreasing = F),]))
+}
+names(DEdown)<-names(DElist)
+
+DEdown_short<-list()
+for(i in 1:length(DEdown)){
+  if(names(DEdown)[i]%in%short){DEdown_short<-append(DEdown_short,list(DEdown[[i]]))}
+}
+names(DEdown_short)<-names(DEdown)[which(names(DEdown)%in%short)]
+
+DEdown_long<-list()
+for(i in 1:length(DEdown)){
+  if(names(DEdown)[i]%in%long){DEdown_long<-append(DEdown_long,list(DEdown[[i]]))}
+}
+names(DEdown_long)<-names(DEdown)[which(names(DEdown)%in%long)]
+```
+
+
+## Overlap of all DE lists
+```{r, eval=FALSE}
+#intersect
+inter<-function(list){
+  all<-list()
+  for (i in 1:length(list)) {
+    all<-append(all,list(list[[i]]$GeneID))
+  }
+  names(all)<-names(list)
+  all_inter<-Reduce(intersect,all)#4
+  print(length(all_inter))
+  return(all_inter)
+}
+
+inter_all<-inter(DElist)
+inter_short<-inter(DEshort)
+inter_long<-inter(DElong)
+```
+
+
+#2 PR
+## make table of all genes
+```{r}
+#make table of all genes
+#list is a input list with geneid and t value, colname is identifier, rankcol is the ranked parameter
+pr.maketable<-function(list,colname,rankcol){
+   #get gene ids
+  print("Getting gene ids")
+  gene<-c()
+  for(i in 1:length(list)){
+    gene<-append(gene,list[[i]][,which(colnames(list[[i]])==colname)])
+  }
+  x<-table(gene)
+  print(max(x))
+  gene<-names(x)[which(x==length(list))]
+  
+  #write pr list
+  print("Writing list of rp")
+  prlist<-data.frame(gene=gene)
+  for(j in 1:length(list)){
+    z<-list[[j]]
+    y<-z[match(gene,z[,which(colnames(z)==colname)]),which(colnames(z)==rankcol)]
+    prlist<-cbind(prlist,y)
+  }
+  prlist<- prlist[,-1]
+  rownames(prlist)<-gene
+  colnames(prlist)<-names(list)
+  return(prlist)
+}
+
+table_all<-pr.maketable(DElist,"GeneID","t")
+table_short<-pr.maketable(DElong,"GeneID","t")
+table_long<-pr.maketable(DEshort,"GeneID","t")
+```
+
+
+## calculate pr
+```{r}
+#up is whether these genes are upregulated, N is permutation time, M is confidence interval
+pr.product<-function(prlist,up){
+  m<-ncol(prlist)
+  n<-nrow(prlist)
+  #rank and calculate
+  print(paste0("Ranking values"))
+  for(i in 1:ncol(prlist)){
+    if(up=="T"){
+      prlist[,i]<-rank(-(prlist[,i]))
+    }else{ prlist[,i]<-rank(prlist[,i])}
+  }
+  
+  for(i in 1:nrow(prlist)){
+    prlist$pr[i]<-prod(prlist[i,1:m])}
+  prlist$pr<-prlist$pr/(n^m)
+  return(prlist)
+}
+
+pr_up<-pr.product(table_all,"T")
+pr_down<-pr.product(table_all,"F")
+pr_up_short<-pr.product(table_short,"T")
+pr_down_short<-pr.product(table_short,"F")
+pr_up_long<-pr.product(table_long,"T")
+pr_down_long<-pr.product(table_long,"F")
+```
+
+```{r}
+pr.permutation<-function(prlist,pr,N=100,fdr=0.05){
+   #permutation
+  print("Permutating")
+  n<-nrow(prlist)
+  m<-ncol(prlist)
+  exp.rank<-data.frame(matrix(nrow=n,ncol=1))#all thresholds
+  z<-foreach::foreach(1:N, .combine = c) %do% {sapply(1:m, function(i) sample.int(n, n)) %>% apply(1, prod)}
+  z<-z/(n^m)
+  exp.rank$pr<-pr
+  exp.rank<-exp.rank[,-1]
+  l<-length(z)/N
+  #sapply(pr,function(x) mean(z<=x)) %>% system.time()
+  x<-sapply(pr,function(x) mean(z<=x))
+  exp.rank<-as.data.frame(cbind(exp.rank,x))
+  names(exp.rank)<-c("pr","e")
+  exp.rank$e<-exp.rank$e * l
+  exp.rank$rank<-rank(pr)
+  exp.rank$pfp<-exp.rank$e/exp.rank$rank
+  exp.rank$p<-exp.rank$e/nrow(exp.rank)
+  exp.rank$p.adjust<-p.adjust(exp.rank$p)
+  rownames(exp.rank)<-rownames(prlist)
+  print(paste0("FDR<",fdr," Significant gene number is ",length(which(exp.rank$pfp<fdr))))
+  return(output)
+}
+```
+
+```{r,eval=F}
+N=1000 #permutation times
+pr_up_test<-pr.permutation(table_all,pr_up$pr,N,0.05)
+#334 genes for 10 times of permutation.   366 for 100 365 for 1000 
+pr_down_test<-pr.permutation(table_all,pr_down$pr,N,0.05)#179
+pr_up_short_test<-pr.permutation(table_short,pr_up_short$pr,N,0.05)#130
+pr_up_long_test<-pr.permutation(table_long,pr_up_long$pr,N,0.05)#212
+pr_down_short_test<-pr.permutation(table_short,pr_down_short$pr,N,0.05)#22
+pr_down_long_test<-pr.permutation(table_long,pr_down_long$pr,N,0.05)#38
+pr_up<-as.data.frame(pr_up_test)
+pr_down<-as.data.frame(pr_down_test)
+pr_up_short<-as.data.frame(pr_up_short_test)
+pr_up_long<-as.data.frame(pr_up_long_test)
+pr_down_short<-as.data.frame(pr_down_short_test)
+pr_down_long<-as.data.frame(pr_down_long_test)
+
+if(outputPPT=="T"){save(pr_up,pr_down,pr_up_short,pr_up_long,pr_down_short,pr_down_long,file=paste0(tf,"/pr_res.RData"))}
+#pr_res_all100.RData
+```
+
+## genelist
+```{r,eval=F}
+load(file=paste0(tf,"/pr_res.RData"))
+```
+
+```{r}
+plot(density(log10(pr_up$pr)))
+```
+
+
+```{r}
+t=0.01
+pr_genelist<-list(up=rownames(pr_up)[which(pr_up$fdr<t)],
+                  down=rownames(pr_down)[which(pr_down$fdr<t)],
+                  upearly=rownames(pr_up_short)[which(pr_up_short$fdr<t)],
+                  uplate=rownames(pr_up_long)[which(pr_up_long$fdr<t)],
+                  downearly=rownames(pr_down_short)[which(pr_down_short$fdr<t)],
+                  downlate=rownames(pr_down_long)[which(pr_down_long$fdr<t)]
+                  )
+for(i in 1:length(pr_genelist)){
+  print(length(pr_genelist[[i]]))
+  pr_genelist[[i]]<-delist$gene_name[match(pr_genelist[[i]],delist$GeneID)]
+}
+
+if(outputPPT=="T"){save(pr_genelist,file=paste0(tf,"/pr_genelist.RData"))}
+```
+
+## use the package
+```{r, eval=F}
+#make the table of logCPM
+logCPM<-list()
+table<-table_all
+for(i in project){
+  x<-read.csv(file=paste0(tf,"/logCPM",i,".csv"),header=T)
+  x<-x[which(x[,1]%in%rownames(table)),]
+  logCPM<-append(logCPM,list(x))
+}
+names(logCPM)<-project
+
+logCPM.table<-logCPM[[1]]
+sample.no<-rep(1,ncol(logCPM[[1]])-1)
+for(i in 2:length(logCPM)){
+  x<-ncol(logCPM[[i]])-1
+  sample.no<-append(sample.no,rep(i,x))
+ logCPM.table<-merge(logCPM.table,logCPM[[i]],by="X")
+}
+rownames(logCPM.table)<-logCPM.table[,1]
+logCPM.table<-logCPM.table[,-1]
+
+library(RankProd)
+input<-logCPM.table
+cl<-rep(0,ncol(input))
+cl[grep("B",names(input))]<-1
+cl[grep("C",names(input))]<-1
+origin<-sample.no
+
+rp<-RP.advance(input,cl,origin,plot=T,gene.names = rownames(input),logged=T)
+#View(rp$pval)
+#pr_up$pr[grep("149212",rownames(pr_up))]
+#edit()
+# different results between two methods
+```
+
+## heatmap
+```{r,eval=F}
+load(paste0(tf,"/pr_genelist.RData"))
+names(pr_genelist)<-c("Up","Down","Up_early","Up_late","Down_early","Down_late")
+deall<-data.frame()
+for(x in 1:11){
+  y<-read.csv(paste0(tf,"/2_DEgenelist_all",x,".csv"))
+  y$project<-x
+  deall<-rbind(deall,y)
+}
+deall1<-subset(deall,gene_name%in%unlist(pr_genelist))
+if(outputPPT=="T"){save(deall1,file=paste0(tf,"/3.2_deall.RData"))}
+```
+
+```{r,eval=F}
+load(file=paste0(tf,"/3.2_deall.RData"))
+gene<-unique(deall1$gene_name)
+htable<-matrix(ncol=length(c(short,long)) ,nrow= length(gene))
+colnames(htable)<-c(short,long)
+row.names(htable)<-gene
+for (i in 1:nrow(htable)) {
+  g<-row.names(htable)[i]
+  g1<-subset(deall1,gene_name==g&Comparison=="t1vst0")
+  htable[i,c(1:6,8:10,12,13)]<-g1$t[match(c(1:11),g1$project)]
+  g1<-subset(deall1,gene_name==g&Comparison=="t2vst0")
+  htable[i,c(7,11,14)]<-g1$t[match(c(3,1,9),g1$project)]
+}
+```
+
+```{r,eval=F}
+#heatmap annotation
+x<-c()
+y<-c()
+z<-c()
+for(i in 1:length(pr_genelist)){
+  x<-append(x,length(pr_genelist[[i]]))
+  y<-append(y,rep(names(pr_genelist)[i],times=x[i]))
+  z<-append(z,pr_genelist[[i]])
+}
+x1<-data.frame(group=y,gene=z)
+x1<-x1[which(is.na(x1$gene)==F),]
+x2<-x1 %>% distinct(gene, .keep_all = TRUE)
+ann_row<-data.frame(Signature=x2$group)
+rownames(ann_row)<-x2$gene
+
+ann_col<-data.frame(Study=c(rep("early",times=length(short)),rep("late",times=length(long))))
+rownames(ann_col)<-colnames(htable)
+
+sig<-c("coral","darkslategray3","brown2",
+       "cornsilk","royalblue","darkseagreen")
+names(sig)<- names(pr_genelist)
+mycolors<-list(Study=c('early'='coral1','late'='cadetblue3'),Signature=sig)
+```
+
+```{r,eval=F}
+#heatmap
+  pheatmap(htable,
+  annotation_col=ann_col,
+  annotation_row=ann_row,
+  show_rownames=F,
+  scale='row',
+  border_color=NA,
+  color=colorRampPalette(c("cornflowerblue", "darkslategray1","white", "#F28E2B","coral1"))(50),
+  annotation_colors=mycolors,
+  main="Scaled t statistics of RNA signatures",
+  treeheight_row=0,
+  #treeheight_col=0
+)
+ if(outputPPT=="T"){
+    graph2ppt(file=paste0(ff,"/3.2_Heatmap_signature_fdr",t,".ppt"),width=5,height=5.5)
+}
+```
+
+## cluster
+```{r}
+#filter features
+htable2<-htable[rownames(htable)%in%unlist(list(pr_genelist[[1]],pr_genelist[[2]])),]
+```
+
+### kmeans
+```{r, eval=F}
+#na removed
+# k-means
+nclu=2
+k_tab<-t(as.matrix(table_all))
+clu1<-kmeans(k_tab,nclu)
+clu1$cluster
+plot(k_tab, col = clu1$cluster,main =paste0( "k-means with",nclu,"clusters"))
+points(clu1$centers,col=1:nclu,pch=8,cex=2)
+ if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/3.2_Cluster_kmeans.ppt"),width=5,height=4)
+ }
+```
+
+
+```{r, eval=F}
+#k means for signatures 1+2 (fdr<0.0001) only 
+nclu=2
+x<-na.omit(htable2)
+k_tab<-t(as.matrix(x))
+clu1<-kmeans(k_tab,nclu)
+clu1$cluster
+plot(k_tab, col = clu1$cluster,main =paste0( "k-means with",nclu,"clusters"))
+points(clu1$centers,col=1:nclu,pch=8,cex=2)
+ if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/3.2_Cluster_kmeans.ppt"),width=5,height=4)
+ }
+```
+### PCA
+```{r eval=F}
+library(factoextra)
+library(PCAtools)
+library(ggfortify)
+samples <- read.csv(paste0(wd,"/Sample_info.csv"))
+rownames(samples)<-samples$sample
+h2<-as.data.frame(t(htable2))
+h2$group<-c(rep("Early",8),rep("Late",6))
+h2$concentration<-c(10,20,25000,10,30,10,10,100,10,50,25000,20,10,50)
+h2$time<-c(0.5,1,1,2,3,3,4,6,8,12,12,24,72,144)
+h2$cell_type<-c("U2O","HELA","airway","HEK293","JurkatT","HMVECL","U2O","HUVEC","HT-29","HEK293","airway","fibro","LChIT","HEK293")
+```
+
+
+```{r PCA,eval=F}
+#https://bioconductor.org/packages/devel/bioc/vignettes/PCAtools/inst/doc/PCAtools.html#conduct-principal-component-analysis-pca
+p <- pca(htable2, metadata = h2,scale=F)
+#bi
+biplot(p, showLoadings = TRUE,
+    labSize = 5, pointSize = 5, sizeLoadingsNames = 5)
+if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/2.5_PCA_biplot.pptx"),width=6,height=6)}
+#scree
+screeplot(p, axisLabSize = 18, titleLabSize = 22)
+if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/2.5_PCA_scree.pptx"),width=4,height=3)}
+#pairs
+pairsplot(p,
+    components = getComponents(p, c(1:4)),
+    triangle = TRUE, trianglelabSize = 12,
+    hline = 0, vline = 0,
+    pointSize = 2,
+    #plotaxes=TRUE,
+    #gridlines.major = FALSE, gridlines.minor = FALSE,
+    colby ="group",
+    #colkey=as.character(levels(group.col)),
+    title = 'Pairs PCA plot', titleLabSize=15,plotaxes = FALSE,
+    margingaps = unit(c(-0.01, -0.01, -0.01, -0.01), 'cm'),
+    legendPosition = "right",legendLabSize=8,legendIconSize = 2)
+if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/2.5_PCA_pairplot.pptx"),width=10,height=6)}
+#eigen
+eigencorplot(p,
+    metavars = c('time','concentration',"cell_type"))
+if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/2.5_PCA_eigen.pptx"),width=7,height=4)}
+```
+
+#3 Pathway Enrichment
+## GO analysis
+```{r , eval=F}
+load(paste0(tf,"/pr_genelist.RData"))
+```
+
+
+```{r Pathway-enrichment, eval=F}
+go_all<-data.frame()
+go_all1<-list()
+for(i in 1:(length(pr_genelist))){
+  x<-bitr(pr_genelist[[i]],fromType = 'SYMBOL',toType = 'ENTREZID',OrgDb = "org.Hs.eg.db")
+  go_res<-enrichGO(x$ENTREZID,
+              OrgDb = 'org.Hs.eg.db',
+              keyType = "ENTREZID",
+              ont = "ALL",
+              pvalueCutoff = 0.05,
+              qvalueCutoff = 0.05,
+              readable = T)
+  go_res1<-data.frame(go_res)
+  go_res1$Comparison=names(pr_genelist)[i]
+  go_all<-rbind(go_all,go_res1)
+  go_all1[[i]]<-go_res1
+}
+names(go_all1)<-names(pr_genelist)
+if(outputPPT=="T"){write.csv(go_all,paste0(tf,"/pr_GO.csv"))}
+if(outputPPT=="T"){save(go_all1,file=paste0(tf,"/pr_GOlist.RData"))}
+```
+
+```{r}
+go_all<-read.csv(paste0(tf,"/pr_GO.csv"))
+go_all1<-data.frame()
+x<-unique(go_all$Comparison)
+for(i in 1:length(x)){
+  y<-subset(go_all,Comparison==x[i])
+  go_all1<-rbind(go_all1,y[order(y$p.adjust)[1:min(10,nrow(y))],])
+}
+go_all<-go_all1
+
+go_all$direction<-"Up"
+go_all$direction[grep("Down",go_all$Comparison)]<-"Down"
+go_all$P<-go_all$p.adjust
+go_all<-arrange(go_all,P)
+go_all$Term<-factor(go_all$Description,levels=unique(go_all$Description))
+
+for(i in 1:nrow(go_all)){
+  s<-strsplit(go_all$GeneRatio[i],'/')
+  go_all$Gene_ratio[i]<-as.numeric(s[[1]][1])/as.numeric(s[[1]][2])
+}
+```
+
+```{r}
+ggplot(go_all,aes(x=Comparison,y=Term))+
+  geom_point(aes(col=P, size=Gene_ratio, shape=direction))+
+ scale_color_gradient(low="#F28E2B",high = "#BAB0AC")+
+  scale_shape_manual(values=c(6,17),breaks=c("Down","Up"))+
+  labs(x='',y='')+
+  #scale_x_continuous(breaks=project)+
+  ggtitle("Top GO pathways of RNA signatures")+
+  theme(axis.text.x=element_text(angle = 0, hjust = 0.5, vjust = 0.5))+
+  theme_bw()+
+  theme(title = element_text(size=12,face="bold",hjust = 0.8),
+        axis.text = element_text(size=10))+
+  theme(panel.grid=element_blank(),panel.border=element_blank(),
+        axis.line=element_line(size=1,colour="black"))
+if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/3.3_GO_PR_fdr",t,".pptx"),width=10,height=6)}
+```
+
+
+## KEGG analysis
+```{r Pathway-enrichment-KEGG, eval=F}
+# install.packages("R.utils")
+R.utils::setOption("clusterProfiler.download.method","auto")
+kegg_all<-data.frame()
+for(i in 1:(length(pr_genelist))){
+  x<-bitr(pr_genelist[[i]],fromType = 'SYMBOL',toType = 'ENTREZID',OrgDb = "org.Hs.eg.db")
+  kegg_res<-enrichKEGG(x$ENTREZID,
+                       keyType="ncbi-geneid",
+                 pvalueCutoff = 0.05,
+                 qvalueCutoff = 0.05)
+  kegg_res<-data.frame(kegg_res)
+  if(nrow(kegg_res)==0){next}
+  kegg_res$Comparison=names(pr_genelist)[i]
+  kegg_all<-rbind(kegg_all,kegg_res)
+}
+if(outputPPT=="T"){write.csv(kegg_all,paste0(tf,"/pr_KEGG.csv"))}
+```
+
+
+```{r}
+kegg_all<-read.csv(paste0(tf,"/pr_kegg.csv"))
+kegg_all1<-data.frame()
+x<-unique(kegg_all$Comparison)
+for(i in 1:length(x)){
+  y<-subset(kegg_all,Comparison==x[i])
+  kegg_all1<-rbind(kegg_all1,y[order(y$p.adjust)[1:min(10,nrow(y))],])
+}
+kegg_all<-kegg_all1
+
+kegg_all$direction<-"Up"
+kegg_all$direction[grep("down",kegg_all$Comparison)]<-"Down"
+kegg_all$P<-kegg_all$p.adjust
+kegg_all<-arrange(kegg_all,P)
+kegg_all$Term<-factor(kegg_all$Description,levels=unique(kegg_all$Description))
+
+for(i in 1:nrow(kegg_all)){
+  s<-strsplit(kegg_all$GeneRatio[i],'/')
+  kegg_all$Gene_ratio[i]<-as.numeric(s[[1]][1])/as.numeric(s[[1]][2])
+}
+```
+
+```{r}
+ggplot(kegg_all,aes(x=Comparison,y=Term))+
+  geom_point(aes(col=P,size=Gene_ratio,shape=direction))+
+ scale_color_gradient(low="#F28E2B",high = "#BAB0AC")+
+  scale_shape_manual(values=c(6,17),breaks=c("Down","Up"))+
+  labs(x='',y='')+
+  #scale_x_continuous(breaks=project)+
+  ggtitle("Top KEGG pathways of RNA signatures")+
+  theme(axis.text.x=element_text(angle = 0, hjust = 0.5, vjust = 0.5))+
+  theme_bw()+
+  theme(title = element_text(size=10,face="bold",hjust = 0.8),
+        axis.text = element_text(size=10))+
+  theme(panel.grid=element_blank(),panel.border=element_blank(),
+        axis.line=element_line(size=1,colour="black"))
+if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/3.3_KEGG_fdr",t,"PR.pptx"),width=7,height=4)}
+```
+
+
+## vissE & cluster & word cloud
+```{r}
+#construct geneset collection object
+load(file=paste0(tf,"/pr_GOlist.RData"))
+
+for(i in 1:length(go_all1)){
+  names(go_all1[[i]])[c(1,2,7)]<-c("ont","go_id_column","padj_column")
+}
+go_bp<-list()
+for(i in 1:length(go_all1)){
+  x<-go_all1[[i]]
+  go_bp[[i]] <-x [which(x[,1]=="BP"),]
+}
+names(go_bp)<-names(go_all1)
+```
+
+
+```{r}
+#simplifyGO(go_bp[[1]][,2])
+simplifyGOFromMultipleLists(go_bp, padj_cutoff = 0.001)
+if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/3.3_GO_PR_fdr",t,"_heatmap.pptx"),width=7.5,height=4.5)}
+```
+
+
+#4 Compare signatures
+```{r, eval=F}
+#overlap
+pr_inter_up<-Reduce(intersect,list(pr_genelist[[3]],pr_genelist[[4]]))#11
+print(length(pr_inter_up)) # early and late
+pr_inter_down<-Reduce(intersect,list(pr_genelist[[5]],pr_genelist[[6]]))#11
+print(length(pr_inter_down))
+```
+
+```{r}
+#作图
+upset(fromList(pr_genelist),
+      nsets=100,
+      nintersects=40,
+      order.by="freq",
+      keep.order=F,
+      mb.ratio=c(0.6,0.4))
+if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/3.4_Upset_pr.pptx"),width=5,height=4)}
+```
+
+```{r}
+#compare early and late
+#overlap, difference
+pr_compare <- list()
+pr_compare[[1]] <- Reduce(intersect,list(pr_genelist[[3]],pr_genelist[[4]]))
+pr_compare[[2]] <- setdiff(pr_genelist[[3]],pr_compare[[1]])
+pr_compare[[3]] <- setdiff(pr_genelist[[4]],pr_compare[[1]])
+pr_compare[[4]] <- Reduce(intersect,list(pr_genelist[[5]],pr_genelist[[6]]))
+pr_compare[[5]] <- setdiff(pr_genelist[[5]],pr_compare[[4]])
+pr_compare[[6]] <- setdiff(pr_genelist[[6]],pr_compare[[4]])
+names(pr_compare)<-c("Up_overlap","Up_early","Up_late",
+                     "Down_overlap","Down_early","Down_late")
+for (i in 1:6) {print(length(pr_compare[[i]]))}
+```
+
+```{r,eval=F}
+go_compare<-list()
+for(i in 1:(length(pr_compare))){
+  x<-bitr(pr_genelist[[i]],fromType = 'SYMBOL',toType = 'ENTREZID',OrgDb = "org.Hs.eg.db")
+  go_res<-enrichGO(x$ENTREZID,
+              OrgDb = 'org.Hs.eg.db',
+              keyType = "ENTREZID",
+              ont = "ALL",
+              pvalueCutoff = 0.05,
+              qvalueCutoff = 0.05,
+              readable = T)
+  go_res1<-data.frame(go_res)
+  go_res1$Comparison=names(pr_genelist)[i]
+  go_compare[[i]]<-go_res1
+}
+names(go_compare)<-names(pr_compare)
+if(outputPPT=="T"){save(go_compare,file=paste0(tf,"/3.4_pr_GOlist_compare.RData"))}
+```
+
+
+```{r}
+load(file=paste0(tf,"/3.4_pr_GOlist_compare.RData"))
+for(i in 1:length(go_compare)){
+  names(go_compare[[i]])[c(1,2,7)]<-c("ont","go_id_column","padj_column")
+}
+go_bp1<-list()
+for(i in 1:length(go_compare)){
+  x<-go_compare[[i]]
+  go_bp1[[i]] <-x [which(x[,1]=="BP"),]
+}
+names(go_bp1)<-names(go_compare)
+```
+
+
+```{r}
+#simplifyGO(go_bp[[1]][,2])
+simplifyGOFromMultipleLists(go_bp1, padj_cutoff = 0.001)
+if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/3.4_GO_PR_compare.pptx"),width=7.5,height=4.5)}
+```

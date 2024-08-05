@@ -1,0 +1,212 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+# library
+```{r include=FALSE}
+path="W:/2022Meta"
+#path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+
+Projectno=8
+study=paste0("Validation data ",Projectno)
+wd1<-paste0(path)
+wd<-paste0(path,"/Data/RNA/Vali/",Projectno)
+ff<-paste0(path,"/Figure/RNA/validation/",Projectno)#figures
+tf<-paste0(path,"/Table/RNA/validation/",Projectno)#tables
+
+dir.create(wd,showWarnings = F)
+dir.create(ff,showWarnings = F)
+dir.create(tf,showWarnings = F)
+output<-"F"  #T or F
+
+pack=c("singscore","ggplot2","export","msigdbr","forcats","biomaRt","poolr","scales")
+# BiocManager::install(pack)
+lapply(pack,library,character.only = T,verbose=F)
+```
+
+```{r,eval=F}
+library(R.utils)
+gunzip(file="C:/Users/zhang.yim/Downloads/GSE100382_RNAseq_gene_expression.txt.gz")
+#atar is Differentiation agent. pro is 
+```
+
+# load data
+```{r}
+rna<-read.csv(paste0(wd,"/rna.csv"))
+genecol=grep("GENE",names(rna))
+
+load(paste0(wd1,"/signature/3signature_1.RData"))
+# big signature
+sig1=pr2$DEup
+sig2=pr2$DEdown
+
+meta<-read.csv(paste0(wd,"/Sample_info.csv"))
+meta[,grep("sample|name|cell|group|treat|differentiation",names(meta))]<-lapply(meta[,grep("sample|name|cell|group|treat|differentiation",names(meta))],as.factor)
+meta[,grep("time|concentration",names(meta))]<-lapply(meta[,grep("time|concentration",names(meta))],as.numeric)
+
+exp<-as.matrix(rna[,match(meta$name,names(rna))])
+colnames(exp)<-meta$sample[match(colnames(exp),meta$name)]
+rownames(exp)<-rna[,genecol]
+rankData <- rankGenes(exp)
+```
+
+
+```{r}
+scoredf <- simpleScore(rankData, upSet = sig1,downSet = sig2)
+scoredf
+plotRankDensity(rankData[,2,drop = FALSE], upSet = sig1, 
+                downSet = sig2, isInteractive = FALSE)
+# Sample annotations
+plotDispersion(scoredf,annot = meta$treat,isInteractive = FALSE)
+```
+
+# Target gene vs signature
+```{r}
+if(c("TNF")%in%rna[,genecol]==T){
+  rna$gene_name[grep("TNF",rna[,genecol])]
+tab<-data.frame(Sample=meta$sample,TNFexp=exp[which(rna[,genecol]=="TNF"),],Score=scoredf$TotalScore,group=meta$group)
+ggplot(tab,aes(x=TNFexp,y=Score,color=group))+
+  geom_point()+
+  labs(x="TNF count")+
+  theme_classic()  
+}
+```
+
+# define signature
+```{r}
+gs<-msigdbr(species = "human", category = "H")
+sig_single<-list("Hallmark"=gs$gene_symbol[which(gs$gs_name=="HALLMARK_TNFA_SIGNALING_VIA_NFKB")],
+                 "mouse"=pr2$ADO,"Mysigsingle"=unique(c(pr2$DEup,pr2$DEdown)))
+sig_double_up<-list("Mysig"=pr2$DEup,
+                    "PRsig"=pr2$PRup)
+sig_double_down<-list("Mysig"=pr2$DEdown,
+                    "PRsig"=pr2$PRdown)
+name_s<-names(sig_single)
+name_d<-names(sig_double_up)
+
+score<-data.frame(Sample=rownames(scoredf))
+for(i in 1:length(name_s)){
+  t<-simpleScore(rankData, upSet = unique(sig_single[[i]]))
+  score<-cbind(score,t$TotalScore)
+}
+for(i in 1:length(name_d)){
+  t<-simpleScore(rankData, upSet = unique(sig_double_up[[i]]),downSet =unique(sig_double_down[[i]]) )
+  score<-cbind(score,t$TotalScore)
+}
+names(score)<-c("Sample",name_s,name_d)
+```
+# Plot - compare
+```{r}
+output="T"
+thres=0
+d<-list()
+group<-as_factor(meta$group)
+contrast=list(TNFvsCon=c(1,2),Convs0=c(1,0))
+l=c("control","treat")
+dir.create(paste0(ff,"/rna_plot"),showWarnings=F)
+# change the starting of y axis to the minimal value of scores
+my_trans <- function(from=0) 
+{
+  trans <- function(x) x-from
+  inv <- function(x) x+from
+  trans_new("myscale", trans, inv, 
+            domain = c(from, Inf))
+}
+
+for(i in 1:length(unique(group))){
+  n<-unique(group)[i]
+  d[[i]]<-which(group==n)
+}
+names(d)<-unique(group)
+ttab<-as.data.frame(matrix(nrow=length(contrast),ncol=ncol(score)-1))
+rownames(ttab)<-names(contrast)
+colnames(ttab)<-names(score)[-1]
+```
+
+
+```{r}
+for(i in 1:(ncol(score)-1)){
+  s<-score[,i+1]
+  t<-c() #P value
+  for(j in 1:length(contrast)){
+    if(contrast[[j]][2]!=0){
+      t<-append(t,t.test(s[d[[contrast[[j]][1]]]],s[d[[contrast[[j]][2]]]])$p.value)
+    }else{
+      t<-append(t,t.test(s[d[[contrast[[j]][1]]]],rep(0,length(c(d[[contrast[[j]][1]]]))))$p.value)
+    }
+    }
+  ttab[,i]<-t
+ 
+  n<-names(score)[i+1]
+  score1=data.frame(sample=score$Sample,score=s,group=group,time=meta$time)
+score1$sample<-fct_inorder(score1$sample)
+score1$time<-as.numeric(score1$time)
+score1$group<-factor(score1$group, levels=l)
+
+text<-c()
+for(j in 1:nrow(ttab)){
+  text<-paste0(text,"P.",rownames(ttab)[j],"=",ttab[j,i],"\n")
+}
+
+g<-ggplot(score1, aes(x=sample,y=score, fill=group)) + 
+  geom_bar(stat = "identity") +
+ scale_y_continuous(trans = my_trans( from=min(score1$score)))+
+  labs(y=paste0(n," score"),x="",fill="Group",title=paste0(study," RNA-seq  ",n))+
+  geom_text(aes(x=-Inf,y=Inf,hjust=0,vjust=1,label=text))+
+  theme_classic()+
+  theme(axis.text.x=element_blank(),
+        axis.ticks.x=element_blank(),
+        plot.title = element_text(hjust = 0.5))
+print(g)
+ggsave(paste0(ff,"/rna_plot/",n,".jpeg"),width = 6, height = 4)
+if(output=="T"){graph2ppt(file=paste0(ff,"/score_",n,".pptx"),width=7,height=3.5)}
+}
+ttab1<-t(ttab)
+if(output=="T"){write.csv(ttab1,file=paste0(tf,"/RNAscore_P",Projectno,".csv"))}
+```
+
+
+# DEfreq -- adjust signature
+```{r,eval=F}
+DEfreq<-read.csv(paste0(wd1,"/Table/RNA/2_DEfreq.csv"))
+tab1=subset(DEfreq,type=="Up")
+tab2=subset(DEfreq,type=="Down")
+ttab<-as.data.frame(matrix(nrow=(length(contrast)+1),ncol=(max(DEfreq$Freq)+1)))
+rownames(ttab)<-c(names(contrast),"TNFvsCon_single")
+thres=0
+
+for(i in c(0:max(DEfreq$Freq))){
+  sig1=unique(tab1$gene[which(tab1$Freq>=(i))])
+  sig2=unique(tab2$gene[which(tab2$Freq>=(i))])
+  sig3<-unique(c(sig1,sig2))
+  print(paste0(i," ",length(sig1)," and ",length(sig2)," and ",length(sig3)))
+  #next
+  if(length(sig2>0)){
+    scoredf <- simpleScore(rankData, upSet = sig1,downSet = sig2)}else{
+      scoredf <- simpleScore(rankData, upSet = sig1)
+    }
+  scoredf1 <- simpleScore(rankData, upSet = sig3)
+  s<-scoredf$TotalScore
+  s1<-scoredf1$TotalScore
+  t<-c() #P value
+  for(j in 1:length(contrast)){
+    if(contrast[[j]][2]!=0){
+      t<-append(t,t.test(s[d[[contrast[[j]][1]]]],s[d[[contrast[[j]][2]]]])$p.value)
+    }else{
+      t<-append(t,t.test(s[d[[contrast[[j]][1]]]],rep(0,length(c(d[[contrast[[j]][1]]]))))$p.value)
+    }
+  }
+  k<-which(names(contrast)=="TNFvsCon")
+  t<-append(t,t.test(s1[d[[contrast[[k]][1]]]],s1[d[[contrast[[k]][2]]]])$p.value)
+  ttab[,i+1]<-t
+}
+ttab<-t(ttab)
+rownames(ttab)<-paste("Foundin",0:max(DEfreq$Freq),"studies")
+tab<-ttab
+#tab<-cbind(tab,Combine_p=unlist(apply(ttab[,1:2],1,function(x){fisher(x)$p})))
+if(output=="T"){write.csv(tab,file=paste0(tf,"/P_mysig.csv"))}
+```
+
+
