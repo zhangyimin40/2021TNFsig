@@ -1,0 +1,830 @@
+---
+title: "3 Application - Combine RA dataset"
+output:
+  html_document:
+    theme: flatly
+    code_folding: hide
+    toc: true
+    toc_float:
+      collapsed: true
+  pdf_document:
+    toc: true
+---
+
+```{r setup, include=FALSE}
+library(ggplot2)
+library(knitr)
+
+knitr::opts_chunk$set(
+  message = FALSE,
+  warning = FALSE,
+  echo = TRUE,
+  results = 'markup',
+  fig.width = 7,        # 图宽
+  fig.height = 5,       # 图高
+  fig.align = 'center', # 图居中
+  fig.retina = 2        # 高清分辨率，图更清晰
+)
+
+# 设置ggplot2的主题，使图形更美观
+theme_set(theme_minimal(base_size = 14) + 
+          theme(
+            panel.grid.major = element_line(color = "grey85"),
+            panel.grid.minor = element_blank(),
+            axis.title = element_text(face = "bold"),
+            plot.title = element_text(hjust = 0.5, face = "bold")
+          ))
+```
+
+
+📘 Workflow Introduction: Combine RA results
+
+# Load packages
+```{r include=FALSE}
+# Define main working directory path
+path <- "W:/2022Meta" 
+path <- "/home/users/allstaff/zhang.yim/2022Meta"
+# path <- "/Users/yumi/Downloads/2022Meta"
+path="/Users/yumi/yumi/lab/wehi/2022Meta"
+
+Project <- c("RA1","RA2","RA3_C1","RA3_C2")
+folder_name<-c("1-RA","2-RA","3-RA","3-RA") 
+# 明确的 Project 到 folder 的映射
+project_folder_map <- c("RA1" = "1-RA",
+                        "RA2" = "2-RA",
+                        "RA3_C1" = "3-RA",
+                        "RA3_C2" = "3-RA")
+
+# Define subdirectories
+wd  <- file.path(path, "Data", "patient")         # Data directory
+ff  <- file.path(path, "Figure", "application","RAcombine" )   # Figure output directory
+tf  <- file.path(path, "Table", "application","RAcombine" )    # Table output directory
+
+# Create directories if they don't exist
+dir.create(wd, showWarnings = FALSE, recursive = TRUE)
+dir.create(ff, showWarnings = FALSE, recursive = TRUE)
+dir.create(tf, showWarnings = FALSE, recursive = TRUE)
+
+# Output switch: "T" for export, "F" for no export
+output <- "T"
+
+# Load required packages
+required_packages <- c("ggplot2", "export", "palettetown","dplyr","ggpubr")
+# BiocManager::install(required_packages)
+
+# Load packages
+invisible(lapply(required_packages, library, character.only = TRUE))
+```
+
+# score ttest P
+```{r}
+# 初始化结果列表
+all_results <- list()
+
+for (proj in Project) {
+  folder <- project_folder_map[proj]
+  
+  file_name <- paste0("1_P_wilcox_pairwise", proj, ".csv")
+  file_path <- file.path(path, "Table", "application", folder, file_name)
+  
+  if (!file.exists(file_path)) {
+    warning(paste("File not found:", file_path))
+    next
+  }
+  
+  df <- read.csv(file_path)
+  df$Project <- proj
+  all_results[[proj]] <- df
+}
+
+final_result <- do.call(rbind, all_results)
+
+# 提取包含 time 和三个 score 的数据
+filtered_df <- final_result %>%
+  filter(score %in% c("tnfscore", "TNFhallmarkscore")) %>%
+  filter(
+    (Project != "RA2" & group_by == "time") |
+    (Project == "RA2" & group_by == "group1" & group1 == "RA_TNFi_3month" & group2 == "RA_TNFi_0month")
+  )
+
+# 找到需要反转的行索引
+idx_flip <- which(filtered_df$Project %in% c("RA1", "RA2"))
+
+# 复制一份数据
+df_fixed <- filtered_df
+
+# 交换列函数
+swap_cols <- function(df, idx, col1, col2) {
+  tmp <- df[[col1]][idx]
+  df[[col1]][idx] <- df[[col2]][idx]
+  df[[col2]][idx] <- tmp
+  return(df)
+}
+
+# 交换 group1 和 group2
+df_fixed <- swap_cols(df_fixed, idx_flip, "group1", "group2")
+
+# 交换 mean_1 和 mean_2
+df_fixed <- swap_cols(df_fixed, idx_flip, "mean_1", "mean_2")
+
+# 交换 sd_1 和 sd_2
+df_fixed <- swap_cols(df_fixed, idx_flip, "sd_1", "sd_2")
+
+# 交换 median_1 和 median_2
+df_fixed <- swap_cols(df_fixed, idx_flip, "median_1", "median_2")
+
+# 结果赋回
+filtered_df <- df_fixed
+```
+
+
+```{r}
+library(tidyverse)
+
+# 定义函数：从 summary 中提取 group1 和 group2 的统计信息
+extract_group_stats <- function(summary_str, g1, g2) {
+  if (is.na(summary_str) || summary_str == "") {
+    return(tibble(
+      mean_1 = NA, sd_1 = NA, median_1 = NA,
+      mean_2 = NA, sd_2 = NA, median_2 = NA
+    ))
+  }
+  
+  # 分组文本拆分
+  parts <- str_split(summary_str, " \\|\\s*")[[1]]
+  
+  # 定义提取函数
+  get_stats <- function(parts, group_name) {
+    matched <- parts[str_detect(parts, paste0("^", group_name, " "))]
+    if (length(matched) == 0) return(c(NA, NA, NA))
+    
+    values <- str_match(matched, "mean=([\\d\\.eE\\-]+), sd=([\\d\\.eE\\-]+), median=([\\d\\.eE\\-]+)")
+    as.numeric(values[2:4])
+  }
+  
+  stats_g1 <- get_stats(parts, g1)
+  stats_g2 <- get_stats(parts, g2)
+  
+  tibble(
+    mean_1 = stats_g1[1], sd_1 = stats_g1[2], median_1 = stats_g1[3],
+    mean_2 = stats_g2[1], sd_2 = stats_g2[2], median_2 = stats_g2[3]
+  )
+}
+
+# 应用到整个数据框，逐行提取 group1/group2 对应的统计值
+summary_stats <- pmap_dfr(
+  list(filtered_df$summary, filtered_df$group1, filtered_df$group2),
+  extract_group_stats
+)
+names(summary_stats) <- c("mean_1", "sd_1", "median_1", "mean_2", "sd_2", "median_2")
+
+
+# 合并到原始数据框
+# 1. 先复制一份原始数据
+filtered_df_filled <- filtered_df
+
+# 2. 找出 summary_stats 中哪些行是全 NA
+rows_to_fill <- !apply(is.na(summary_stats), 1, all)
+
+# 3. 逐列填入 summary_stats 中非 NA 行的数据
+cols_to_add <- c("mean_1", "sd_1", "median_1", "mean_2", "sd_2", "median_2")
+
+for (col in cols_to_add) {
+  # 创建列，如果不存在
+  if (!col %in% names(filtered_df_filled)) {
+    filtered_df_filled[[col]] <- NA
+  }
+  
+  # 填充非 NA 行
+  filtered_df_filled[[col]][rows_to_fill] <- summary_stats[[col]][rows_to_fill]
+}
+```
+
+
+```{r}
+# 转换p值为-log10，方便可视化
+filtered_df_filled <- filtered_df_filled %>%
+  mutate(logp = -log10(p_value),
+         sig_label = case_when(
+           p_value < 0.001 ~ "***",
+           p_value < 0.01  ~ "**",
+           p_value < 0.05  ~ "*",
+           TRUE            ~ "ns"
+         ))
+
+filtered_df_filled$score <- factor(filtered_df_filled$score, levels = c( "tnfscore","TNFhallmarkscore"))
+```
+
+### plot P
+```{r}
+# 绘图
+ggplot(filtered_df_filled, aes(x = Project, y = logp, fill = score)) +
+  geom_col(position = position_dodge(width = 0.7), width = 0.6) +   # 柱状图
+  geom_text(aes(label = sig_label), 
+            position = position_dodge(width = 0.7), 
+            vjust = -0.5, size = 5) +                                # 显著性星号
+  geom_hline(yintercept = -log10(0.05), linetype = "dashed", color = "gray30") +  # 添加 p=0.05 的线
+  annotate("text", x = 1, y = -log10(0.05) + 0.1, label = "p = 0.05", hjust = 0, size = 4, color = "gray30") +
+  scale_y_continuous(name = "-log10(p-value)", expand = expansion(mult = c(0, 0.2))) +
+  scale_fill_manual(values = c("tnfscore" = "lightcoral", "TNFhallmarkscore" = "#c2aca1")) +
+  theme_minimal() +
+  labs(title = "Comparison of p-values between tnfscore and TNFhallmarkscore by Project",
+       x = "Project",
+       fill = "Score") +
+  theme(text = element_text(size = 14))
+
+
+if(output=="T"){
+  graph2ppt(file=paste0(ff,"/1_Score_ttestP.pptx"),width=6,height=3.5)}
+```
+
+### plot exp
+```{r}
+df_plot <- filtered_df_filled %>%
+  filter(!is.na(mean_1), !is.na(mean_2)) %>%
+  dplyr::select(score, Project, group1, group2, mean_1, mean_2, sd_1, sd_2, p_value)
+
+df_long <- df_plot %>%
+  pivot_longer(
+    cols = c(mean_1, mean_2, sd_1, sd_2),
+    names_to = c(".value", "groupnum"),
+    names_pattern = "(mean|sd)_(1|2)"
+  ) %>%
+  mutate(
+    group = ifelse(groupnum == "1", "baseline", "followup")
+  ) %>%
+  dplyr::select(score, Project, group, mean, sd, p_value)
+
+ggplot(df_long, aes(x = group, y = mean, fill = group)) +
+  geom_col(position = position_dodge(width = 0.9), width = 0.7) +
+  geom_errorbar(aes(ymin = mean - sd, ymax = mean + sd),
+                width = 0.2, position = position_dodge(width = 0.9)) +
+  facet_wrap(~ Project + score, scales = "free_y", nrow = 1) +  # 横向展开所有组合
+  labs(y = "Score", x = "Timepoint", title = "Score Distribution by Project and Timepoint") +
+  theme_bw() +
+  scale_fill_manual(values = c("#ffbb88", "#88bbff")) +
+  theme(
+    legend.position = "none",
+    strip.text = element_text(face = "bold", size = 12),
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  ) +
+  geom_text(
+    data = df_long %>% 
+      distinct(Project, score, p_value) %>%
+      mutate(x = 1.5, y = max(df_long$mean + df_long$sd, na.rm = TRUE) * 1.05),
+    aes(x = x, y = y, label = paste0("P = ", signif(p_value, 3))),
+    inherit.aes = FALSE
+  )
+
+if(output=="T"){
+  graph2ppt(file=paste0(ff,"/1_Score_ttestP_sd.pptx"),width=12,height=2.8)}
+```
+
+# signature gene ttest 
+```{r}
+# 初始化结果列表
+all_results <- list()
+
+for (proj in Project) {
+  folder <- project_folder_map[proj]
+  
+  file_name <- paste0("1_P_ttest_siggene", proj, ".csv")
+  file_path <- file.path(path, "Table", "application", folder, file_name)
+  
+  if (!file.exists(file_path)) {
+    warning(paste("File not found:", file_path))
+    next
+  }
+  
+  df <- read.csv(file_path,row.names = 1)
+  df$Project <- proj
+  all_results[[proj]] <- df
+}
+
+final_result <- do.call(rbind, all_results)
+
+```
+
+
+```{r}
+df<- final_result
+# 1. 计算每个基因的最小p值（整体显著性）
+gene_order_df <- df %>%
+  group_by(gene) %>%
+  summarise(min_pval = min(pval, na.rm = TRUE)) %>%
+  arrange(min_pval)  # 从小到大排序，显著的排前面
+
+# 2. 提取基因排序向量
+gene_order <- gene_order_df$gene
+
+# 3. 重新设置因子水平
+df <- df %>%
+  mutate(
+    gene = factor(gene, levels = gene_order),
+    direction = ifelse(grepl("down", direction, ignore.case = TRUE), "down", "up"),
+    logp = -log10(pval)
+  )
+
+# 4. 绘图，和之前类似
+ggplot(df, aes(x = gene, y = -diff, color = direction, size = logp)) +
+  geom_point(alpha = 0.8, na.rm = TRUE) +
+  facet_wrap(~ Project, scales = "free_x") +
+  scale_color_manual(values = c("up" = "firebrick", "down" = "steelblue")) +
+  labs(title = "Gene Differential Expression by Project (Ordered by p-value)",
+       x = "Gene",
+       y = "-Difference (diff)",
+       color = "Direction",
+       size = "-log10(p-value)") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+if(output=="T"){
+  graph2ppt(file=paste0(ff,"/1_siggene_ttest.pptx"),width=6,height=5)}
+```
+
+
+# DE sum
+```{r}
+DEsum<-read.csv(paste0(tf,"/RA_DEsum.csv"), stringsAsFactors = FALSE)
+
+# 替换 Comparison 里的字符串
+df <- DEsum %>%
+  mutate(Comparison = gsub("post", ".fu", Comparison),
+         Comparison = gsub("pre", ".bl", Comparison),
+         Comparison = gsub("vs", "/", Comparison))
+
+# 转成长格式，把 up 和 down 合并为一列
+df_long <- df %>%
+  dplyr::select(Study, Comparison, up, down) %>%
+  pivot_longer(cols = c(up, down),
+               names_to = "Direction",
+               values_to = "Count") %>%
+  # 把 down 方向的基因数变成负数，用于绘图向下柱子
+  mutate(Count = ifelse(Direction == "down", -Count, Count))
+
+# 画图
+ggplot(df_long, aes(x = Comparison, y = Count, fill = Direction)) +
+  geom_col() +
+  facet_wrap(~ Study, scales = "free_x") +  # 每个研究单独一个小图
+  coord_flip() +                            # 横向柱状图更易读
+  scale_fill_manual(values = c("up" = "firebrick", "down" = "steelblue")) +
+  labs(title = "Number of DE Genes (Upregulated and Downregulated)",
+       y = "Gene Count",
+       x = "Comparison",
+       fill = "Direction") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        strip.text = element_text(size = 12))
+
+if(output=="T"){
+  graph2ppt(file=paste0(ff,"/1_DEsum.pptx"),width=6,height=5)}
+```
+
+# Cell fraction
+```{r}
+# 初始化结果列表
+all_results <- list()
+
+for (proj in Project) {
+  folder <- project_folder_map[proj]
+  
+  file_name <- paste0("5_Celltype_wilcox", proj, ".csv")
+  file_path <- file.path(path, "Table", "application", folder, file_name)
+  
+  if (!file.exists(file_path)) {
+    warning(paste("File not found:", file_path))
+    next
+  }
+  
+  df <- read.csv(file_path,row.names = 1)
+  df$Project <- proj
+  all_results[[proj]] <- df
+}
+
+final_result <- do.call(rbind, all_results)
+final_result_clean <- final_result %>% na.omit()
+
+final_result_clean <- final_result_clean %>%
+  mutate(group = case_when(
+    group == " Good" ~ "Good responder",
+    group == "Responder" ~ "Good responder",
+    group == " None" ~ "Non-Responder",
+    TRUE ~ group  # 其他值保持不变
+  ))
+```
+
+```{r}
+# 创建一个免疫分类的数据框
+celltype_immunity <- data.frame(
+  CellType = c(
+    "Neutrophils", "Eosinophils", "Monocytes", "Macrophages.M0",
+    "Macrophages.M1", "Macrophages.M2", "NK.cells.resting", "NK.cells.activated",
+    "Mast.cells.resting", "Mast.cells.activated", "Dendritic.cells.resting",
+    "Dendritic.cells.activated", "T.cells.gamma.delta", "T.cells.CD4.naive",
+    "T.cells.CD4.memory.resting", "T.cells.CD4.memory.activated", "T.cells.CD8",
+    "T.cells.follicular.helper", "T.cells.regulatory..Tregs.", "B.cells.naive",
+    "B.cells.memory", "Plasma.cells"
+  ),
+  Immunity = c(
+    rep("Innate", 12),         # 前12个是天然免疫
+    "Innate",                 # gamma-delta T cells，偏天然
+    rep("Adaptive", 9)        # 剩下的是适应性免疫细胞
+  )
+)
+
+# 合并分类信息到 final_result_clean
+final_result_clean <- final_result_clean %>%
+  left_join(celltype_immunity, by = "CellType")
+
+table(final_result_clean$Immunity, useNA = "ifany")
+```
+## Cell type
+```{r}
+# 计算-log10(p) 作为显著性
+df <- final_result_clean %>%
+  mutate(logp = -log10(p),
+         direction_num = ifelse(direction == "↑", 1, -1))
+
+# Step 1: 添加显著性星号列
+df <- df %>%
+  mutate(p_signif = case_when(
+    p <= 0.001 ~ "***",
+    p <= 0.01 ~ "**",
+    p <= 0.05 ~ "*",
+    TRUE ~ ""
+  ))
+
+# 画图：从 mean_t0 到 mean_t1 的变化，箭头 + 按 Immunity 分面
+ggplot(df, aes(x = mean_t0, xend = mean_t1,
+               y = CellType, yend = CellType,
+               color = group)) +
+  geom_segment(arrow = arrow(length = unit(0.2, "cm")), size = 1) +
+  facet_grid(Immunity ~ Project, scales = "free_y", space = "free") +
+  labs(title = "Estimated Immune Cell Proportion Changes (Baseline to Follow-up)",
+        x = "Cell Proportion (mean_t0 → mean_t1)",
+        y = "Cell Type",
+       color = "Group") +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 8),
+        strip.text = element_text(face = "bold"))
+
+if(output=="T"){
+  graph2ppt(file=paste0(ff,"/5_Cellfraction.pptx"),width=7,height=4.5)}
+```
+
+
+```{r}
+# log
+library(scales)
+
+ggplot(df, aes(x = mean_t0, xend = mean_t1,
+               y = CellType, yend = CellType,
+               color = group)) +
+  geom_segment(arrow = arrow(length = unit(0.2, "cm")), size = 1) +
+  facet_grid(Immunity ~ Project, scales = "free_y", space = "free") +
+  
+  # 设置 x 为 log10 坐标轴，手动指定 breaks 和标签
+  scale_x_log10(
+    breaks = c(0.01, 0.05, 0.1, 0.5, 1, 2, 5, 10),  # 你可以根据需要扩展
+    labels = c("0.01", "0.05", "0.1", "0.5", "1", "2", "5", "10")
+  ) +
+
+  labs(title = "Estimated Immune Cell Proportion Changes (Baseline to Follow-up)",
+       x = "Cell Proportion (log10 scale)",
+       y = "Cell Type",
+       color = "Group") +
+
+  theme_minimal() +
+  theme(
+    axis.text.y = element_text(size = 8),
+    strip.text = element_text(face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1)  # 旋转 x 轴标签
+  )
+
+if(output=="T"){
+  graph2ppt(file=paste0(ff,"/5_Cellfraction_log.pptx"),width=7,height=4.5)}
+```
+```{r}
+# significant results
+df_sig <- df %>% filter(p < 0.05)
+
+ggplot(df_sig, aes(x = mean_t0, xend = mean_t1,
+               y = CellType, yend = CellType,
+               color = group)) +
+  geom_segment(arrow = arrow(length = unit(0.2, "cm")), size = 1) +
+  facet_grid(Immunity ~ Project, scales = "free_y", space = "free") +
+  labs(title = "Estimated Immune Cell Proportion Changes (Baseline to Follow-up)",
+        x = "Cell Proportion (mean_t0 → mean_t1)",
+        y = "Cell Type",
+       color = "Group") +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 8),
+        strip.text = element_text(face = "bold"))
+```
+
+
+
+```{r}
+# 可选：转换方向为数值
+df <- final_result_clean %>%
+  mutate(direction_num = ifelse(direction == "↑", 1, -1),
+         logp = -log10(p),
+         CellType = factor(CellType, levels = unique(CellType)))  # 保持cell顺序
+
+# 画图：mean_t0 到 mean_t1 的变化，用箭头连线
+ggplot(df, aes(x = mean_t0, xend = mean_t1,
+               y = CellType, yend = CellType,
+               color = group)) +
+  geom_segment(arrow = arrow(length = unit(0.2, "cm")), size = 1) +
+  facet_wrap(~ Project, scales = "free_y") +
+  labs(title = "Cell Type Changes by Project",
+       x = "Estimated Proportion",
+       y = "Cell Type",
+       color = "Group") +
+  theme_minimal()
+```
+
+```{r}
+df <- final_result_clean %>%
+  mutate(diff = mean_t1 - mean_t0,
+         logp = -log10(p))
+
+ggplot(df, aes(x = diff, y = logp, color = group, label = CellType)) +
+  geom_point() +
+  #geom_text(nudge_y = 0.2, size = 3) +
+  facet_wrap(~ Project) +
+  labs(x = "Mean Difference (t1 - t0)",
+       y = "-log10(p-value)",
+       title = "Cell Type Changes by Project and Group") +
+  theme_minimal()
+```
+
+
+
+
+# TNF-Cell correlation
+```{r}
+# 初始化结果列表
+all_results <- list()
+
+for (proj in Project) {
+  folder <- project_folder_map[proj]
+  
+  file_name <- paste0("5_Cell_TNF_Pval", proj, ".csv")
+  file_path <- file.path(path, "Table", "application", folder, file_name)
+  
+  if (!file.exists(file_path)) {
+    warning(paste("File not found:", file_path))
+    next
+  }
+  
+  df <- read.csv(file_path,row.names = 1)
+  df$Project <- proj
+  all_results[[proj]] <- df
+}
+
+final_result <- do.call(rbind, all_results)
+```
+
+```{r}
+df <- final_result %>%
+  mutate(
+    p_signif = case_when(
+      P.value <= 0.001 ~ "***",
+      P.value <= 0.01 ~ "**",
+      P.value <= 0.05 ~ "*",
+      TRUE ~ ""
+    ),
+    sig_col = case_when(
+      P.value < 0.05 & Correlation < 0 ~ "neg_sig",
+      P.value < 0.05 & Correlation >= 0 ~ "pos_sig",
+      TRUE ~ "nonsig"
+    )
+  )
+```
+
+
+```{r}
+ggplot(df, aes(x = CellType, y = Correlation, fill = sig_col)) +
+  geom_col() +
+  geom_text(aes(label = p_signif),
+            vjust = ifelse(df$Correlation > 0, -0.5, 1.5),
+            size = 4) +
+  coord_flip() +
+  scale_fill_manual(
+    values = c(
+      "pos_sig" = "tomato",
+      "neg_sig" = "#4682B4",     # 蓝色
+      "nonsig" = "grey70"
+    ),
+    labels = c(
+      "pos_sig" = "Positive (p<0.05)",
+      "neg_sig" = "Negative (p<0.05)",
+      "nonsig" = "Not significant"
+    ),
+    name = "Significance"
+  ) +
+  facet_wrap(~ Project, scales = "free_y") +
+  labs(title = "Correlation of Immune Cells Proportiaon and TNF score",
+       x = "Cell Type",
+       y = "Correlation") +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 8),
+        strip.text = element_text(face = "bold"))
+
+if(output=="T"){
+  graph2ppt(file=paste0(ff,"/5_Cell_TNF_wilcox.pptx"),width=7.5,height=7)}
+```
+## cell anno
+```{r}
+# TNF score 预期正相关的细胞
+positive_cor_cells <- c(
+  "T.cells.CD8",
+  "T.cells.CD4.memory.activated",
+  "T.cells.gamma.delta",
+  "NK.cells.activated",
+  "Monocytes",
+  "Macrophages.M1",
+  "Dendritic.cells.activated",
+  "Mast.cells.activated",
+  "Neutrophils"
+)
+
+# TNF score 预期负相关的细胞
+negative_cor_cells <- c(
+  "B.cells.naive",
+  "T.cells.CD4.naive",
+  "T.cells.CD4.memory.resting",
+  "T.cells.regulatory..Tregs.",
+  "NK.cells.resting",
+  "Macrophages.M2",
+  "Dendritic.cells.resting",
+  "Mast.cells.resting"
+)
+
+# 中性或依赖环境的细胞（可能与具体数据集相关）
+neutral_cor_cells <- c(
+  "B.cells.memory",
+  "Plasma.cells",
+  "T.cells.follicular.helper",
+  "Macrophages.M0",
+  "Eosinophils"
+)
+
+custom_order <- c(
+  positive_cor_cells,
+  neutral_cor_cells,
+  negative_cor_cells
+)
+
+df.rank<- df %>%
+  mutate(CellType = factor(CellType, levels = custom_order))
+```
+
+```{r}
+# 再绘图，注意geom_text里vjust不要用df$，直接用Correlation
+
+ggplot(df.rank, aes(x = CellType, y = Correlation, fill = sig_col)) +
+  geom_col() +
+  geom_text(aes(label = p_signif),
+            vjust = ifelse(df.rank$Correlation > 0, -0.5, 1.5),
+            size = 4) +
+  coord_flip() +
+  scale_fill_manual(
+    values = c(
+      "pos_sig" = "tomato",
+      "neg_sig" = "#4682B4",
+      "nonsig" = "grey70"
+    ),
+    labels = c(
+      "pos_sig" = "Positive (p<0.05)",
+      "neg_sig" = "Negative (p<0.05)",
+      "nonsig" = "Not significant"
+    ),
+    name = "Significance"
+  ) +
+  facet_wrap(~ Project, scales = "free_y") +
+  labs(title = "Correlation of Immune Cells Proportion and TNF score",
+       x = "Cell Type",
+       y = "Correlation") +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 8),
+        strip.text = element_text(face = "bold"))
+
+```
+
+# Biomarker
+```{r}
+# 初始化结果列表
+all_results <- list()
+
+for (proj in Project[Project!="RA2"]) {
+  folder <- project_folder_map[proj]
+  
+  file_name <- paste0("6_AUC_", proj, ".csv")
+  file_path <- file.path(path, "Table", "application", folder, file_name)
+  
+  if (!file.exists(file_path)) {
+    warning(paste("File not found:", file_path))
+    next
+  }
+  
+  df <- read.csv(file_path,row.names = 1)
+  df$Project <- proj
+  all_results[[proj]] <- df
+}
+
+final_result <- bind_rows(all_results)
+```
+
+```{r}
+library(ggplot2)
+library(dplyr)
+
+# 假设数据叫 df_all，格式和你给的一致
+
+df_all <- final_result  # 换成你的数据变量名
+
+# 添加是否匹配列
+df_all <- df_all %>%
+  mutate(
+    direction_paper = factor(direction_paper, levels = c("Down", "Up")),
+    direction_auc = factor(direction_auc, levels = c("Down", "Up")),
+    match = ifelse(direction_paper == direction_auc, "Match", "Mismatch")
+  )
+
+ggplot(df_all, aes(x = direction_paper, y = direction_auc)) +
+  geom_jitter(aes(size = AUC, color = match), width = 0.2, height = 0.2, alpha = 0.8) +
+  geom_text(aes(label = round(AUC, 3)), vjust = -1.2, size = 3, check_overlap = TRUE) +
+  scale_color_manual(values = c("Match" = "forestgreen", "Mismatch" = "#bd4444")) +
+  scale_size_continuous(range = c(3, 8)) +
+  facet_wrap(~ Project) +
+  labs(
+    title = "Comparison of Gene Direction (AUC vs Paper) by Project",
+    x = "Direction in Paper",
+    y = "Direction by AUC",
+    color = "Direction Match",
+    size = "AUC"
+  ) +
+  theme_minimal()
+
+if(output=="T"){graph2ppt(file=paste0(ff,"/6_AUC_dot.pptx"),width=5,height=3.6)}
+```
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+
+# 所有独立的基因和 Project
+all_genes <- unique(df_all$gene)
+all_projects <- unique(df_all$Project)
+
+# 创建 gene × Project 的全组合
+full_grid <- expand.grid(gene = all_genes, Project = all_projects, stringsAsFactors = FALSE)
+
+# 合并到 df_all 中，保留所有组合
+df_all_full <- full_grid %>%
+  left_join(df_all, by = c("gene", "Project"))
+
+# 重新计算平均 AUC（忽略 NA）
+gene_auc_order <- df_all_full %>%
+  group_by(gene) %>%
+  summarise(mean_auc = mean(AUC, na.rm = TRUE)) %>%
+  arrange(desc(mean_auc)) %>%
+  pull(gene)
+
+# 设置 gene 顺序
+df_all_full$gene <- factor(df_all_full$gene, levels = rev(gene_auc_order))
+
+# 补充 match 字段（缺失时设为 NA）
+df_all_full <- df_all_full %>%
+  mutate(match = ifelse(is.na(direction_auc) | is.na(direction_paper), NA,
+                        ifelse(direction_paper == direction_auc, "Match", "Mismatch")))
+
+# 设置颜色
+match_colors <- c("Match" = "forestgreen", "Mismatch" = "#bd4444", "NA" = "gray80")
+
+# 画图
+ggplot(df_all_full, aes(x = AUC, y = gene, fill = match)) +
+  geom_col(width = 0.7, na.rm = TRUE) +
+  geom_vline(xintercept = 0.5, linetype = "dashed", color = "gray40") +
+  facet_wrap(~ Project, nrow = 1, scales = "free_y") +
+  scale_fill_manual(values = match_colors, na.value = "gray80") +
+  coord_cartesian(xlim = c(0, 1)) +
+  theme_minimal(base_size = 14) +
+  labs(
+    title = "Gene AUC per Project (Complete View)",
+    x = "AUC",
+    y = "Gene",
+    fill = "Direction Match"
+  ) +
+  theme(
+    axis.text.y = element_text(face = "bold"),
+    strip.text = element_text(face = "bold"),
+    panel.grid.major.y = element_blank()
+  )
+if(output=="T"){graph2ppt(file=paste0(ff,"/6_AUC_bar.pptx"),width=9,height=6)}
+
+```
+

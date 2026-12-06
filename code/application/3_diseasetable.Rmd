@@ -4,26 +4,570 @@ output: html_notebook
 ---
 # library
 ```{r include=FALSE}
+# 设置工作路径
 path="W:/2022Meta"
-# path="/home/users/allstaff/zhang.yim/2022Meta"
-# path="/Users/yumi/Downloads/2022Meta"
+path="/home/users/allstaff/zhang.yim/2022Meta"
+path="/Users/yumi/yumi/lab/wehi/2022Meta"
 
-wd1<-paste0(path)
-wd<-paste0(path,"/Data/patient/2-RA")
-ff<-paste0(path,"/Figure/patient/2-RA")#figures
-tf<-paste0(path,"/Table/patient/2-RA")#tables
+wd <- file.path(path, "Data/patient/DisignAtlas")
+ff <- file.path(path, "Figure/application/DisignAtlas")
+tf <- file.path(path, "Table/application/DisignAtlas")
 
-dir.create(wd,showWarnings = F)
-dir.create(ff,showWarnings = F)
-dir.create(tf,showWarnings = F)
-output<-"F"  #T or F
+# 创建目录（如不存在）
+dir.create(wd, showWarnings = FALSE, recursive = TRUE)
+dir.create(ff, showWarnings = FALSE, recursive = TRUE)
+dir.create(tf, showWarnings = FALSE, recursive = TRUE)
 
-pack=c("singscore","ggplot2","export","msigdbr")
-# BiocManager::install(pack)
-lapply(pack,library,character.only = T,verbose=F)
+# 加载需要的R包
+packages <- c("singscore", "ggplot2", "export", "msigdbr", "tidyverse", "stringr","gganatogram")
+lapply(packages, library, character.only = TRUE)
+
+output <- "F"
+```
+
+# Load data and summarize
+```{r}
+# 加载 signature 文件（假设包含 TNF相关signature）
+load(file.path(path, "signature/3signature_1.RData"))
+
+# 读取数据，确保文件路径正确
+search <- read.csv(file.path(wd, "Search9gene.csv"), stringsAsFactors = FALSE)
+
+# 统一基因名为大写，方便后续统一处理
+search$Query.Gene <- toupper(search$Query.Gene)
+
+# 过滤 Log2FC 显著变化（上调或下调幅度大于1）
+search_filtered <- subset(search, Log2FC > 1 | Log2FC < -1)
+
+# 查看筛选后数据概况
+cat("筛选后数据行数：", nrow(search_filtered), "\n")
+table(search_filtered$Query.Gene, sign(search_filtered$Log2FC))
+
+# 读取 DiSignAtlas 数据
+disease <- read.csv(file.path(wd, "Disease_information_Datasets_DiSignAtlas.csv"))
+```
+
+
+```{r}
+# 仅保留人类数据
+disease.hs <- disease %>% filter(organism == "Homo sapiens")
+search.hs <- search %>% filter(Organism == "Homo sapiens")
+
+# 分离上下调基因
+search.hs.up <- search.hs %>% filter(Log2FC > 0)
+search.hs.down <- search.hs %>% filter(Log2FC < 0)
+
+# 提取上调 signature 基因
+sig <- unique(search.hs.up$Query.Gene)
+
+# 各疾病出现频次
+search.sum.disease <- table(search.hs.up$Disease.Name)
+search.sum.tissue <- table(search.hs.up$Tissue.Cell.Type)
+
+# 统计疾病和组织类型的频次分布
+search.sum.disease.tab <- table(search.sum.disease)
+search.sum.tissue.tab <- table(search.sum.tissue)
+```
+
+### summarize gene
+```{r}
+library(dplyr)
+
+# 假设你的数据是 search.hs，包括Regulation列（up/down）
+# 汇总每个基因在不同方向上的次数，按疾病分类，也可以按组织等分类
+summary_by_gene <- search.hs %>%
+  group_by(Query.Gene, Regulation) %>%   # 按基因和调控方向分组
+  summarise(
+    count = n(),                        # 计数
+    n_diseases = n_distinct(Disease.Name),   # 影响的疾病数
+    n_tissues = n_distinct(Tissue.Cell.Type),# 影响的组织数
+    n_studies = n_distinct(study.ID),         # 影响的研究数
+    mean_Log2FC = mean(Log2FC, na.rm = TRUE)  # 平均log2FC
+  ) %>%
+  ungroup() %>%
+  arrange(Query.Gene, Regulation)
+
+print(summary_by_gene)
+
+a <-summary_by_gene %>%
+  group_by(Query.Gene) %>%
+  summarise(total_count = sum(count)) %>%
+  arrange(desc(total_count))
+
+a[,1]
+```
+
+### summarize tab
+```{r}
+library(dplyr)
+library(tidyr)
+
+# 假设你的数据框名为search.hs，且包含这些列：
+# Disease.Name, Query.Gene, Regulation (up/down), study.ID, Log2FC
+
+# 先计算每个疾病-基因-调控方向的研究数和平均logFC
+summary_df <- search.hs %>%
+  group_by(Disease.Name, Query.Gene, Regulation) %>%
+  summarise(
+    study_count = n_distinct(study.ID),
+    mean_logFC = mean(Log2FC, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# 转成宽格式，将Regulation拆成上下调的列
+summary_wide <- summary_df %>%
+  pivot_wider(
+    names_from = Regulation,
+    values_from = c(study_count, mean_logFC),
+    values_fill = list(study_count = 0, mean_logFC = NA)
+  )
+
+# 修改列名方便理解
+colnames(summary_wide) <- gsub("study_count_up", "up_count", colnames(summary_wide))
+colnames(summary_wide) <- gsub("mean_logFC_up", "up_mean_logFC", colnames(summary_wide))
+colnames(summary_wide) <- gsub("study_count_down", "down_count", colnames(summary_wide))
+colnames(summary_wide) <- gsub("mean_logFC_down", "down_mean_logFC", colnames(summary_wide))
+```
+
+
+```{r}
+library(ggplot2)
+library(dplyr)
+
+# 过滤掉up_count为0的数据，方便看重点
+df_up <- summary_wide %>% filter(up_count > 0)
+
+ggplot(df_up, aes(x = Query.Gene, y = Disease.Name, fill = up_count)) +
+  geom_tile(color = "white") +
+  scale_fill_viridis_c(option = "plasma", name = "Upregulated Count") +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    axis.text.y = element_text(size = 8)
+  ) +
+  labs(title = "Upregulated Research Counts by Gene and Disease")
+
 ```
 
 ```{r}
-disease<-read.csv(paste0(wd,"/"))
+df_upfc <- summary_wide %>% filter(!is.na(up_mean_logFC))
+
+ggplot(df_upfc, aes(x = Query.Gene, y = Disease.Name, fill = up_mean_logFC)) +
+  geom_tile(color = "white") +
+  scale_fill_gradient2(low = "blue", mid = "white", high = "red", midpoint = 0, name = "Avg logFC (Up)") +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    axis.text.y = element_text(size = 8)
+  ) +
+  labs(title = "Average Log Fold Change (Upregulated)")
+
 ```
+
+# Disease information
+```{r}
+# TNFi获批疾病列表（首字母大写对齐）
+tnfi_diseases <- c(
+  "Ankylosing Spondylitis",
+  "Crohn's Disease",
+  "Hidradenitis Suppurativa",
+  "Inflammatory Bowel Disease",
+  "Juvenile Idiopathic Arthritis",
+  "Plaque Psoriasis",
+  "Polyarticular Juvenile Idiopathic Arthritis",
+  "Psoriatic Arthritis",
+  "Juvenile Rheumatoid Arthritis",
+  "Psoriasis",
+  "Rheumatoid Arthritis",
+  "Ulcerative Colitis",
+  "Uveitis"
+) %>% str_to_title()
+```
+
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(stringr)
+
+# 统计各疾病各基因计数，转换为宽表
+search.sum.disease.gene.up <- search.hs.up %>%
+  count(Disease.Name, Query.Gene) %>%
+  pivot_wider(names_from = Query.Gene, values_from = n, values_fill = 0)
+
+search.sum.disease.gene.down <- search.hs.down %>%
+  count(Disease.Name, Query.Gene) %>%
+  pivot_wider(names_from = Query.Gene, values_from = n, values_fill = 0)
+
+# 计算 n_unique 和 n_sum
+sig <- unique(search.hs.up$Query.Gene)  # 基因列表
+search.sum.disease.gene.up <- search.sum.disease.gene.up %>%
+  rowwise() %>%
+  mutate(
+    n_unique = sum(c_across(all_of(sig)) > 0),
+    n_sum = sum(c_across(all_of(sig)))
+  ) %>%
+  ungroup()
+
+search.sum.disease.gene.down <- search.sum.disease.gene.down %>%
+  rowwise() %>%
+  mutate(
+    n_unique = sum(c_across(all_of(sig)) > 0),
+    n_sum = sum(c_across(all_of(sig)))
+  ) %>%
+  ungroup()
+
+
+# 获取 up 和 down 各自 top 20 的疾病名称
+top20_up_diseases <- search.sum.disease.gene.up %>%
+  arrange(desc(n_sum)) %>%
+  slice_head(n = 20) %>%
+  pull(Disease.Name)
+
+top20_down_diseases <- search.sum.disease.gene.down %>%
+  arrange(desc(n_sum)) %>%
+  slice_head(n = 20) %>%
+  pull(Disease.Name)
+
+# 合并 top20 疾病名并去重
+top_diseases <- union(top20_up_diseases, top20_down_diseases)
+
+# 筛选出 top 疾病在 up 和 down 数据框中的记录
+search_up_top <- search.sum.disease.gene.up %>%
+  filter(Disease.Name %in% top_diseases) %>% mutate(direction="Up")
+
+search_down_top <- search.sum.disease.gene.down %>%
+  filter(Disease.Name %in% top_diseases) %>% mutate(direction="Down")
+
+# 合并 up 和 down（可以用 bind_rows 也可以保留方向列）
+search_combined <- bind_rows(search_up_top, search_down_top)
+
+# 添加一列判断是否为 TNFi 疾病
+search_combined <- search_combined %>%
+  mutate(
+    TNFi_Approved = Disease.Name %in% tnfi_diseases
+  )
+```
+
+```{r}
+disease_categories <- tibble::tibble(
+  Disease.Name = c(
+    "COVID-19", "Influenza", "Ulcerative Colitis", "Crohn's Disease", 
+    "Systemic Lupus Erythematosus", "Sepsis", "Psoriasis", "Asthma", 
+    "Idiopathic Pulmonary Fibrosis", "Tuberculosis", "Atopic Dermatitis", 
+    "Hepatocellular Carcinoma", "Multiple Sclerosis", "Sarcoidosis", 
+    "Rheumatoid Arthritis", "Juvenile Idiopathic Arthritis", "Multiple Myeloma", 
+    "Clear Cell Renal Cell Carcinoma", "Leprosy", "Renal Cell Carcinoma", 
+    "Chronic Lymphocytic Leukemia", "Systemic Sclerosis With Lung Involvement", 
+    "Acute Myeloid Leukemia (Aml-M2)", "Alzheimer's Disease", 
+    "Chronic Mucocutaneous Candidiasis", "Mycosis Fungoides", 
+    "Amyotrophic Lateral Sclerosis", "Breast Cancer", "Diarrhea", 
+    "Interstitial Lung Disease", "Clinically Isolated Syndrome"
+  ),
+  Category = c(
+    "Infectious", "Infectious", "Autoimmune", "Autoimmune", 
+    "Autoimmune", "Infectious", "Autoimmune", "Autoimmune", 
+    "Autoimmune", "Infectious", "Autoimmune", "Cancer", 
+    "Autoimmune", "Autoimmune", "Autoimmune", "Autoimmune", 
+    "Cancer", "Cancer", "Infectious", "Cancer", "Cancer", 
+    "Autoimmune", "Cancer", "Neurological", "Infectious", 
+    "Cancer", "Neurological", "Cancer", "Infectious", 
+    "Autoimmune", "Autoimmune"
+  )
+)
+
+search_combined <- search_combined %>%
+  left_join(disease_categories, by = "Disease.Name")
+```
+
+## plot
+```{r}
+library(ggplot2)
+
+# 筛选上调数据（如需）
+up_data <- search_combined %>%
+  filter(direction == "Up")
+
+# 绘图
+ggplot(up_data, aes(x = reorder(Disease.Name, n_sum), y = n_sum, fill = TNFi_Approved)) +
+  geom_col() +
+  coord_flip() +
+  scale_fill_manual(values = c("TRUE" = "#E64B35", "FALSE" = "#4DBBD5")) +
+  labs(
+    title = "Upregulated TNF Signature Genes Across Diseases",
+    x = "Disease",
+    y = "Sum of Studies with Upregulated Genes",
+    fill = "TNFi Approved?"
+  ) +
+  theme_minimal(base_size = 14)
+
+ggplot(up_data, aes(x = reorder(Disease.Name, n_sum), y = n_sum, fill = Category)) +
+  geom_col() +
+  coord_flip() +
+  labs(
+    title = "Upregulated TNF Signature Genes Across Diseases",
+    x = "Disease",
+    y = "Sum of Studies with Upregulated Genes",
+    fill = "Disease Category"
+  ) +
+  theme_minimal(base_size = 14) +
+  scale_fill_brewer(palette = "Set2")
+
+```
+```{r}
+library(ggplot2)
+library(dplyr)
+
+# 选择你关心的疾病并按 n_sum 排序（可选 top20）
+top_diseases <- search_combined %>%
+  group_by(Disease.Name) %>%
+  summarise(total = sum(n_sum)) %>%
+  arrange(desc(total)) %>%
+  slice_head(n = 30) %>%
+  pull(Disease.Name)
+
+# 筛选 top 疾病
+plot_df <- search_combined %>%
+  filter(Disease.Name %in% top_diseases)
+```
+
+
+```{r}
+library(ggplot2)
+library(dplyr)
+
+# 转换 n_sum 为负值用于 Down（关键一步）
+plot_df2 <- plot_df %>%
+  mutate(n_sum_signed = ifelse(direction == "Down", -n_sum, n_sum))
+
+# 自定义颜色
+category_colors <- c(
+  "Autoimmune" = "#D73027",  # 红色
+  "Infectious" = "purple",  # 蓝色
+  "Cancer" = "orange",
+  "Neurological" ="yellow" ,
+  "Other" = "#999999"        # 灰色
+)
+
+# 作图
+ggplot(plot_df2, aes(x = reorder(Disease.Name, n_sum), y = n_sum_signed, fill = Category)) +
+  geom_col(aes(color = TNFi_Approved), width = 0.7, size = 1) +
+  coord_flip() +
+  scale_y_continuous(labels = abs) +
+  scale_color_manual(
+    values = c("TRUE" = "black", "FALSE" = NA),
+    labels = c("TRUE" = "TNFi Approved", "FALSE" = "Not TNFi Approved"),
+    guide = guide_legend(title = "TNFi Approved", override.aes = list(fill = NA))
+  ) +
+  scale_fill_brewer(palette = "Set2") +
+  scale_fill_manual(values = category_colors) +
+  geom_hline(yintercept = 0, color = "gray30") +
+  labs(
+    title = "Number of Significant Studies on TNF Signature Genes Across Diseases",
+    x = "Disease",
+    y = "Number of Disease Studies with Significant DE",
+    fill = "Disease Category"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(legend.position = "bottom")
+
+if(output=="T"){graph2ppt(file=paste0(ff,"/1_disease_studyno.pptx"),width=9.5,height=8)}
+```
+
+
+# Tissue information
+```{r}
+search.sum.tissue.gene <- as.data.frame(matrix(nrow = length(unique(search.hs.up$Tissue.Cell.Type)), 
+                                               ncol = length(sig))) 
+rownames(search.sum.tissue.gene) <- unique(search.hs.up$Tissue.Cell.Type)
+names(search.sum.tissue.gene) <- sig
+
+for(i in 1:ncol(search.sum.tissue.gene)){
+  g <- names(search.sum.tissue.gene)[i]
+  a <- search.hs.up %>% filter(Query.Gene == g)
+  for(j in 1:nrow(search.sum.tissue.gene)){
+    b <- a %>% filter(Tissue.Cell.Type == rownames(search.sum.tissue.gene)[j])
+    if(nrow(b) == 0){
+      search.sum.tissue.gene[j,i] = 0
+    } else {
+      search.sum.tissue.gene[j,i] = nrow(b)
+    }
+  }
+}
+search.sum.tissue.gene$n_unique <- apply(search.sum.tissue.gene[,1:length(sig)], 1, function(x){sum(x > 0)})
+search.sum.tissue.gene$n_sum <- apply(search.sum.tissue.gene[,1:length(sig)], 1, function(x){sum(x)})
+search.sum.tissue.gene <- search.sum.tissue.gene[rownames(search.sum.tissue.gene)!="Null",]
+search.sum.tissue.gene <- search.sum.tissue.gene[rownames(search.sum.tissue.gene)!="NULL",]
+
+if(output=="T"){write.csv(search.sum.tissue.gene,paste0(tf,"/3_TNFinTissue.csv"))}
+```
+
+### Visualise
+```{r}
+# devtools::install_github("jespermaag/gganatogram")
+
+library(gganatogram)
+library(dplyr)
+library(ggplot2)
+library(viridis)
+
+search.sum.tissue.gene <- search.sum.tissue.gene %>%
+  mutate(n_sum = as.numeric(n_sum))
+
+tissue <- search.sum.tissue.gene %>% 
+  arrange(desc(n_sum)) %>% 
+  slice(1:20)
+
+# 你的原始组织名向量
+tissue_names <- c("Skin", "Blood", "Lung", "Peripheral blood", 
+                  "Peripheral blood mononuclear cells (PBMCs)", "Dendritic cells", 
+                  "Colon", "Bone marrow", "Whole blood", "Liver", 
+                  "Brain", "Kidney", "Monocytes", "Pancreas", 
+                  "Skeletal muscle", "Monocyte-derived macrophages", "CD4+ T cells", 
+                  "A549-ACE2 cells", "Venous blood", "Sigmoid colon")
+
+# 构建映射表（key = 你的组织名，value = hgFemale_key$organ中对应名称）
+mapping <- c(
+  "Skin" = "skin",
+  "Blood" = NA,
+  "Lung" = "lung",
+  "Peripheral blood" = NA,
+  "Peripheral blood mononuclear cells (PBMCs)" =  NA,
+  "Dendritic cells" = "lymph_node",  # 或者 "leukocyte"，你根据需要选择
+  "Colon" = "colon",
+  "Bone marrow" = "bone_marrow",
+  "Whole blood" = NA,
+  "Liver" = "liver",
+  "Brain" = "brain",
+  "Kidney" = "kidney",
+  "Monocytes" = "leukocyte",
+  "Pancreas" = "pancreas",
+  "Skeletal muscle" = "skeletal_muscle",
+  "Monocyte-derived macrophages" = NA,
+  "CD4+ T cells" = NA,
+  "A549-ACE2 cells" = NA,  # 无对应
+  "Venous blood" = NA,
+  "Sigmoid colon" =NA
+)
+
+# 生成对应向量
+mapped_organs <- mapping[tissue_names]
+
+# hgMale_key$organ[grep("skin",hgMale_key$organ)]
+
+# 你的数据示例，简化版
+data_df <- data.frame(
+  organ = mapped_organs,
+  type = NA,
+  color = NA,
+  values = tissue$n_sum,stringsAsFactors=FALSE) %>% filter(organ!="NA")
+
+idx=match(data_df$organ,hgFemale_key$organ)
+
+data_df$type = hgFemale_key$type[idx]
+
+# 定义 type 到 color 的映射
+type_colors <- c(
+  "respiratory" = "#87CEEB",        # 天蓝色
+  "circulation" = "#FF6F61",        # 珊瑚红
+  "digestion" = "#FFA500",          # 橙色
+  "nervous_system" = "#9370DB",     # 紫色
+  "other" = "#C0C0C0"               # 灰色
+)
+
+# 生成颜色向量
+colors <- type_colors[data_df$type]
+
+data_df$color <- type_colors[data_df$type]
+
+gganatogram(data = data_df, 
+            organism = "human", sex = "female", 
+            fillOutline = "#a6a6a6", 
+            fill = "color") +
+  theme_void() +
+  ggtitle("Top 20 Tissues by TNF Signature Gene Study Count") +
+  guides(fill = guide_legend(title = "System Type"))  # 图例
+
+library(RColorBrewer)
+gganatogram(data=data_df, fillOutline='white', organism='human', sex='female', fill="value") + theme_void() + scale_fill_gradient2(low = "blue", mid = "white", high = "red", midpoint = 0)
+
+if(output=="T"){graph2ppt(file=paste0(ff,"/tissue.pptx"),width=6,height=8)}
+```
+
+## Disease basic occurrence in disease tab
+```{r}
+search.sum.disease.gene <- bind_rows(
+  search.hs.up,
+  search.hs.down
+) %>%
+  count(Disease.Name, Query.Gene) %>%
+  pivot_wider(
+    names_from = Query.Gene,
+    values_from = n,
+    values_fill = 0
+  )
+
+# 所有基因列
+sig <- union(
+  search.hs.up$Query.Gene,
+  search.hs.down$Query.Gene
+)
+
+# 计算 unique gene 数量和总计数
+search.sum.disease.gene <- search.sum.disease.gene %>%
+  rowwise() %>%
+  mutate(
+    n_unique = sum(c_across(all_of(sig)) > 0),
+    n_sum = sum(c_across(all_of(sig)))
+  ) %>%
+  ungroup()
+```
+
+
+```{r}
+search.sum.disease.gene$studyno<-sapply(rownames(search.sum.disease.gene),function(x){length(which(disease.hs$disease==x))})
+
+search.sum.disease.gene$nratio<-search.sum.disease.gene$n_sum/search.sum.disease.gene$studyno
+colSums(search.sum.disease.gene)
+```
+
+### TNFi
+```{r}
+tnfi.disease<-c("ankylosing spondylitis","Crohn's disease","hidradenitis suppurativa","juvenile idiopathic arthritis","plaque psoriasis","polyarticular juvenile idiopathic arthritis","psoriatic arthritis","rheumatoid arthritis","ulcerative colitis","uveitis")
+tnfi.disease<-str_to_title(tnfi.disease)
+length(tnfi.disease)
+which(tnfi.disease%in%disease.hs$disease)
+search.sum.disease.gene$TNFi<-0
+search.sum.disease.gene$TNFi[which(rownames(search.sum.disease.gene)%in%tnfi.disease)]<-1
+
+if(output=="T"){write.csv(search.sum.disease.gene,file=paste0(tf,"/3_TNFinDisease.csv"))}
+```
+### corrrelation
+```{r}
+p<-c()
+for(i in 1:length(sig)){
+  p<-append(p,cor.test(search.sum.disease.gene[,i],search.sum.disease.gene$n_sum)$p.value)
+}
+names(p)<-sig
+p
+
+res<-cor(as.matrix(search.sum.disease.gene[,c(1:length(sig),grep("sum",names(search.sum.disease.gene)))]))
+
+library(corrplot)
+corrplot(res, type = "upper", order = "hclust", 
+         tl.col = "black", tl.srt = 45)
+
+library("PerformanceAnalytics")
+my_data <- as.matrix(search.sum.disease.gene[,c(1:length(sig),grep("sum",names(search.sum.disease.gene)))])
+chart.Correlation(my_data, histogram=TRUE, pch=19)
+```
+
+
+
+```{r}
+search.sum.disease.tab<-table(search.sum.disease)
+search.sum.tissue.tab<-table(search.sum.tissue.gene$n_sum)
+# ggplot(search.sum.tissue)
+# df %>% relocate(a, .after=b)
+``` 
 

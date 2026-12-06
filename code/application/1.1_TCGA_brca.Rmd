@@ -1,17 +1,50 @@
 ---
-title: "Breast cancer, ruv normalised"
-output: html_notebook
+title: "TCGA-BRCA, RUV normalised"
+output:
+  html_document:
+    theme: flatly
+    code_folding: "hide"    # 代码默认折叠，方便查看和隐藏
+    toc: yes
+    toc_float:
+      collapsed: true
 ---
+
+```{r}
+library(ggplot2)
+library(knitr)
+
+knitr::opts_chunk$set(
+  message = FALSE,
+  warning = FALSE,
+  echo = TRUE,
+  results = 'markup',
+  fig.width = 7,        # 图宽
+  fig.height = 5,       # 图高
+  fig.align = 'center', # 图居中
+  fig.retina = 2        # 高清分辨率，图更清晰
+)
+```
+
 # library
 ```{r}
-ff<-"W:/2022Meta/Figure/application/TCGA"#figures
-tf<-"W:/2022Meta/Table/application/TCGA"#tables
-wd<-paste0("W:/2022Meta/Data")
-# ff<-"/home/users/allstaff/zhang.yim/2022Meta/Figure/application/TCGA"
-# wd<-"/home/users/allstaff/zhang.yim/2022Meta/Data"
-# tf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/application/TCGA"
-dir.create(ff,showWarnings = F)
-dir.create(tf,showWarnings = F)
+# Define main working directory path
+path <- "W:/2022Meta" 
+path <- "/home/users/allstaff/zhang.yim/2022Meta"
+# path <- "/Users/yumi/Downloads/2022Meta"
+
+folder_name<-"TCGA"
+sigdisease<-c("COAD","GBM","KIRC","LGG","PAAD","SKCM")
+
+# Define subdirectories
+wd  <- file.path(path, "Data")         # Data directory
+ff  <- file.path(path, "Figure", "application", folder_name  )   # Figure output directory
+tf  <- file.path(path, "Table", "application", folder_name )    # Table output directory
+
+# Create directories if they don't exist
+dir.create(wd, showWarnings = FALSE, recursive = TRUE)
+dir.create(ff, showWarnings = FALSE, recursive = TRUE)
+dir.create(tf, showWarnings = FALSE, recursive = TRUE)
+
 output<-"F"  #T or F
 
 #BiocManager::install(c("SummarizedExperiment","singscore","ggplot2","survival","survminer"，‘gprofiler2’))
@@ -22,7 +55,8 @@ library(plotly)
 library(ggplot2)
 library(survival)
 library(survminer)
-library(immunedeconv)
+library(tidyestimate)
+# library(immunedeconv)
 library(pheatmap)
 library(VennDiagram)
 library(export)
@@ -37,29 +71,46 @@ brca_norm<-readRDS(paste0(wd,"/TCGA/TCGA_BRCA_RNAseqData_RUVIII_PRPS_Normalized.
 ```{r}
 load(paste0(wd,"/../signature/3signature_1.RData"))
 # big signature
-sig1=pr2$DEup
-sig2=pr2$DEdown
+sig1=pr2$combine
 
 breast<-assays(brca)[[2]]
+breast<-log2(breast+1)
 breast[1:5,1:5]
 dim(breast)
 dim(brca_norm)
-meta<-as.data.frame(colData(brca))
 ```
+
+
+```{r}
+meta.brca<-as.data.frame(colData(brca))
+meta.brca$batch <- sub(".*-(\\d{2})$", "\\1", meta.brca$barcode)
+meta.brca$type <-"BRCA"
+table(meta.brca$batch)
+
+# 映射代码到文字
+meta.brca$sample_type <- meta.brca$Type_mda
+table(meta.brca$sample_type, meta.brca$type)
+# "01 Primary Tumor" "06 Metastatic" "11 Solid Tissue Normal"
+meta<-meta.brca
+```
+
+
 ## singscore
 ```{r}
 rankData <- rankGenes(breast)
-scoredf <- simpleScore(rankData, upSet = sig1,downSet = sig2)
+scoredf <- simpleScore(rankData, upSet = sig1)
 scoredf
 plotRankDensity(rankData[,2,drop = FALSE], upSet = sig1, 
-                downSet = sig2, isInteractive = FALSE)
+                isInteractive = FALSE)
 # Sample annotations
 plotDispersion(scoredf,annot = meta$project,isInteractive = FALSE)
 ```
+
+
 ## survival
 ```{r}
 #scoredf<-read.csv(paste0(tf,"/1_tnfscore_tcga.csv"))
-ratio=0.25 #0-0.5
+ratio=0.5 #0-0.5
 surtab<-read.csv(paste0(wd,"/TCGA/survival.csv"))
 a<-match(meta$sample.id.a_mda,surtab$bcr_patient_barcode)
 meta<-cbind(meta,surtab[a,grep("OS|DSS|DFI|PFI",colnames(surtab))])
@@ -91,7 +142,7 @@ for(i in disease){
 
 ```{r}
 meta1$cluster<-""
-ratio=0.25
+ratio=0.5
 for(i in disease){
   d=which(meta1$project==i)
   s<-meta1$score[d]
@@ -147,19 +198,32 @@ ggsurvplot(x1,data=patient1,title=paste0(gsub("TCGA-","",i),"-",tcganame[grep(gs
 ```
 
 ## load TIL list
-```{r}
+```{r,eval=F}
 data<-breast
 til1<-immunedeconv::deconvolute(data, "estimate") #slow
 til_list<-list("estimate"=as.data.frame(til1))
 meta1$HR<-as.numeric(meta1$HR)
 ```
 
+### estimate
+```{r}
+scores <- breast |> 
+  filter_common_genes(id = "hgnc_symbol", tell_missing = FALSE, find_alias = TRUE) |> 
+  estimate_score(is_affymetrix = TRUE)
+meta1$HR<-as.numeric(meta1$HR)
+a<-t(scores[,-1])
+rownames(a)<-names(scores)[-1]
+colnames(a)<-scores$sample
+til_list<-list("estimate"=as.data.frame(a))
+```
+
+
 ## print everything
 ```{r}
   i=1
   name<-names(til_list)[[i]]
   tab<-til_list[[i]][,match(meta$Samples,names(til_list[[i]]))]
-  rownames(tab)<-til_list[[i]][,1]
+  rownames(tab)<-rownames(til_list[[i]])
   for(j in 1:nrow(tab)){
     d<-rownames(tab)[j]
 a<-meta1
@@ -172,7 +236,6 @@ a<-meta1
   
   print(g)
   }
-    
 ```
 
 #BRCA_norm
@@ -183,12 +246,12 @@ meta<-meta[match(colnames(brca_norm),meta$Samples),]
 
 
 rankData <- rankGenes(brca_norm)
-scoredf <- simpleScore(rankData, upSet = sig1,downSet = sig2)
+scoredf <- simpleScore(rankData, upSet = sig1)
 scoredf
 plotRankDensity(rankData[,2,drop = FALSE], upSet = sig1, 
-                downSet = sig2, isInteractive = FALSE)
+                isInteractive = FALSE)
 # Sample annotations
-plotDispersion(scoredf,annot = meta$project,isInteractive = FALSE)
+plotDispersion(scoredf,annot = meta$Type_mda,isInteractive = FALSE)
 ```
 
 ## survival
@@ -226,7 +289,7 @@ for(i in disease){
 
 ```{r}
 meta1$cluster<-""
-ratio=0.25
+ratio=0.5
 for(i in disease){
   d=which(meta1$project==i)
   s<-meta1$score[d]
@@ -278,17 +341,33 @@ ggsurvplot(x1,data=patient1,title=paste0(gsub("TCGA-","",i),"-",tcganame[grep(gs
 ```
 
 ## print everything
-```{r}
+```{r,eval=F}
 data<-brca_norm
 til2<-immunedeconv::deconvolute(data, "estimate") #slow
 til_list<-list("estimate"=as.data.frame(til2))
 ```
 
+### estimate
+```{r}
+scores <- brca_norm |> 
+  filter_common_genes(id = "hgnc_symbol", tell_missing = FALSE, find_alias = TRUE) |> 
+  estimate_score(is_affymetrix = TRUE)
+meta1$HR<-as.numeric(meta1$HR)
+a<-t(scores[,-1])
+rownames(a)<-names(scores)[-1]
+colnames(a)<-scores$sample
+til_list<-list("estimate"=as.data.frame(a))
+
+scores |> 
+  plot_purity(is_affymetrix = TRUE)
+```
+
+
 ```{r}
   i=1
   name<-names(til_list)[[i]]
   tab<-til_list[[i]][,match(meta$Samples,names(til_list[[i]]))]
-  rownames(tab)<-til_list[[i]][,1]
+  rownames(tab)<-til_list[[i]] %>% rownames()
   for(j in 1:nrow(tab)){
     d<-rownames(tab)[j]
 a<-meta1
@@ -303,3 +382,309 @@ a<-meta1
   }
     
 ```
+
+
+## Data density
+```{r}
+#Tlog FPKM
+brca_norm[1:5,1:5]
+
+colSums(brca_norm) %>% summary()
+
+range(brca_norm)
+
+hist(as.vector(as.matrix(breast)), breaks = 100,
+     main = "Raw expression distribution", xlab = "FPKM or TPM?")
+
+hist(as.vector(as.matrix(brca_norm)), breaks = 100,
+     main = "Raw expression distribution", xlab = "FPKM or TPM?")
+
+mean(as.matrix(brca_norm))     # 平均值范围
+summary(as.vector(as.matrix(brca_norm)))  # 分布情况
+
+boxplot(colSums(2^brca_norm - 1), main = "Estimated Total FPKM per sample")
+```
+
+
+## TNF heatmap
+```{r}
+# 确保目标基因在表达矩阵中
+sig1_in_data <- sig1[sig1 %in% rownames(brca_norm)]
+
+# 提取表达矩阵中目标基因的表达子集
+brca_sig_expr <- brca_norm[sig1_in_data, ]
+
+# 把meta的Type_mda转为因子型，并以样本名为行名
+annotation_col <- data.frame(Type = meta$Type_mda)
+rownames(annotation_col) <- meta$barcode
+
+# 与表达数据匹配的注释
+annotation_col_matched <- annotation_col[colnames(brca_sig_expr), , drop = FALSE]
+
+library(pheatmap)
+
+# 对表达矩阵做Z-score标准化（按行，即每个基因）
+brca_sig_expr_scaled <- t(scale(t(brca_sig_expr)))
+
+# 绘图
+pheatmap(
+  brca_sig_expr_scaled,
+  annotation_col = annotation_col_matched,
+  show_rownames = TRUE,
+  show_colnames = FALSE,
+  color = colorRampPalette(c("navy", "white", "firebrick3"))(100),
+  cluster_cols = TRUE,
+  cluster_rows = TRUE,
+  fontsize_row = 8,
+  fontsize_col = 6,
+  main = "Expression heatmap of sig1 genes in BRCA"
+)
+```
+
+### Concensus cluster
+```{r,eval=F}
+# 假设 brca_norm 是 log2(FPKM+1) 或 log2(TPM+1) 形式
+# sig1 是目标基因向量
+library(ConsensusClusterPlus)
+expr_sig1 <- brca_norm[rownames(brca_norm) %in% sig1, ]
+expr_sig1 <- as.matrix(expr_sig1)
+expr_t <- (expr_sig1)  # 样本在行
+
+# 创建一个输出文件夹（你也可以用 tempdir()）
+out_dir <- paste0(tf,"/ConsensusCluster")
+dir.create(out_dir, showWarnings = FALSE)
+
+# 运行共识聚类，聚成2到4类之间看稳定性
+# results <- ConsensusClusterPlus(expr_t,
+#                                 maxK = 4,            # 聚类个数范围
+#                                 reps = 1000,         # 重复次数越多越稳（建议≥100）
+#                                 pItem = 0.8,         # 每次抽取80%的样本
+#                                 pFeature = 1.0,      # 使用所有特征
+#                                 clusterAlg = "hc",   # 层次聚类（更稳健）
+#                                 distance = "euclidean",
+#                                 seed = 199,
+#                                 plot = "pdf",        # 输出图为 pdf
+#                                 title = out_dir)
+# 
+# save(results,file=paste0(tf,"/ConsensusCluster/cluster.RData"))
+load(file=paste0(tf,"/ConsensusCluster/cluster.RData"))
+
+# 聚类结果
+sample_clusters <- results[[3]]$consensusClass
+head(sample_clusters)
+
+ann_col <- data.frame(Cluster = factor(sample_clusters))
+rownames(ann_col) <- names(sample_clusters)
+```
+
+```{r,eval=F}
+library(ComplexHeatmap)
+library(circlize)
+
+# 按 cluster 顺序排列样本
+ordered_samples <- names(sort(sample_clusters))  # 聚类编号从小到大
+
+# 对应表达矩阵重新排序
+expr_ordered <- expr_sig1[, ordered_samples]
+
+# 定义颜色
+cluster_colors <- c("1" = "#E41A1C", "2" = "#377EB8", "3" = "#4DAF4A")
+cluster_anno <- sample_clusters[ordered_samples]
+
+# 创建 column annotation
+ha <- HeatmapAnnotation(
+  Cluster = cluster_anno,
+  col = list(Cluster = cluster_colors),
+  show_annotation_name = TRUE
+)
+
+Heatmap(expr_ordered,
+        name = "logFPKM",
+        top_annotation = ha,
+        col = colorRamp2(c(6, 11, 15), c("blue", "white", "red")),
+        #show_row_names = FALSE,
+        show_column_names = FALSE,
+        cluster_rows = TRUE,
+        column_split = cluster_anno,
+        cluster_columns = FALSE)
+```
+
+```{r,eval=F}
+cluster1_samples <- names(sample_clusters)[sample_clusters == 1]
+cluster2_samples <- names(sample_clusters)[sample_clusters == 2]
+cluster3_samples <- names(sample_clusters)[sample_clusters == 3]
+
+# 保存全部
+cluster_df <- data.frame(barcode = names(sample_clusters),
+                         cluster = sample_clusters)
+
+table(cluster_df$cluster)
+```
+
+## survival - gene
+### uni variate
+第一步：将每个基因的表达添加到 meta.brcanorm 中
+```{r}
+# 确保 gene 在表达矩阵中
+gene <- intersect(c(pr2$combine, pr2$IFNG), rownames(brca_norm))
+
+# 匹配临床数据（不设置 rownames）
+meta.brcanorm <- meta.brca[match(colnames(brca_norm), meta.brca$Samples), ]
+
+# 获取共同样本
+common_barcodes <- intersect(colnames(brca_norm), meta.brcanorm$Samples)
+
+# 子集表达矩阵和临床信息
+brca_expr_subset <- brca_norm[gene, common_barcodes, drop = FALSE]
+meta_subset <- meta.brcanorm[match(common_barcodes, meta.brcanorm$Samples), ]
+
+# 转置表达矩阵
+expr_transposed <- t(brca_expr_subset)
+
+# 合并表达矩阵和临床数据
+meta_with_expr <- cbind(meta_subset, expr_transposed)
+
+# 整理生存信息
+meta_with_expr$OS.time <- as.numeric(as.character(meta_with_expr$OS.time))
+meta_with_expr$OS <- as.numeric(as.character(meta_with_expr$OS_liu))
+if (any(!meta_with_expr$OS %in% c(0, 1))) {
+  meta_with_expr$OS <- ifelse(meta_with_expr$OS %in% c("Alive", 0), 0, 1)
+}
+
+# Cox 单因素分析
+library(survival)
+
+cox_results <- data.frame(
+  gene = character(),
+  HR = numeric(),
+  p.value = numeric(),
+  stringsAsFactors = FALSE
+)
+
+genes_to_run <- intersect(gene, colnames(meta_with_expr))
+
+for (g in gene) {
+  g<-gsub("-",".",g)
+  if (!g %in% colnames(meta_with_expr)) next
+  
+  tryCatch({
+    formula <- as.formula(paste("Surv(OS.time, OS) ~", g))
+    fit <- coxph(formula, data = meta_with_expr)
+    s <- summary(fit)
+    
+    HR <- s$coefficients[1, "exp(coef)"]
+    pval <- s$coefficients[1, "Pr(>|z|)"]
+    
+    cox_results <- rbind(cox_results, data.frame(
+      gene = g,
+      HR = HR,
+      p.value = pval
+    ))
+  }, error = function(e) {
+    message(sprintf("Error in gene %s: %s", g, e$message))
+  })
+}
+
+# 添加 signature 分组
+cox_results$signature <- ifelse(
+  cox_results$gene %in% pr2$combine, "TNF signature",
+  ifelse(cox_results$gene %in% pr2$IFNG, "IFNG signature", "Other")
+)
+```
+
+
+#### volcano plot
+方法二：绘制火山图（logHR vs -log10(p)）
+```{r}
+library(ggplot2)
+library(ggrepel)
+
+# 计算log2(HR)和 -log10(p)
+cox_results$logHR <- log2(cox_results$HR)
+cox_results$neglogP <- -log10(cox_results$p.value)
+
+# 显著性分组
+cox_results$signif <- ifelse(cox_results$p.value < 0.05, "Significant", "Not significant")
+
+# 设置颜色方案
+plot_colors <- c("TNF signature" = "#D72631",  # 红色
+                 "IFNG signature" = "#F4A6A6",  # 浅粉色
+                 "Other" = "grey70")
+
+# 只标注显著的基因（你可以调节阈值）
+label_data <- subset(cox_results, p.value < 0.05)
+
+ggplot(cox_results, aes(x = logHR, y = neglogP, color = signature)) +
+  geom_point(alpha = 0.7, size = 3) +
+  scale_color_manual(values = plot_colors) +
+  geom_text_repel(
+    data = label_data,
+    aes(label = gene),
+    size = 3,
+    max.overlaps = 20,
+    box.padding = 0.4,
+    point.padding = 0.3,
+    segment.color = "grey50",
+    segment.size = 0.3
+  ) +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  geom_hline(yintercept = -log10(0.05), linetype = "dashed", color = "red") +
+  labs(
+    title = "Volcano Plot of Cox Regression Results",
+    x = "log2(Hazard Ratio)",
+    y = "-log10(p-value)",
+    color = "Signature"
+  ) +
+  theme_minimal(base_size = 14)
+
+if(output=="T"){graph2ppt(file=paste0(ff,"/1.1_BRCA_survival_volcano.pptx"),width=5,height=3.8)}
+```
+
+
+
+### multi variate
+```{r}
+# 构建公式
+cox_formula <- as.formula(
+  paste("Surv(OS.time, OS) ~", paste(cox_results$gene[which(cox_results$p.value<0.05)], collapse = " + "))
+)
+
+# 拟合模型
+cox_multi <- coxph(cox_formula, data = meta_with_expr)
+
+# 查看结果
+summary(cox_multi)
+s <- summary(cox_multi)
+
+multi_results <- data.frame(
+  gene = rownames(s$coefficients),
+  HR = s$coefficients[, "exp(coef)"],
+  lower95 = s$conf.int[, "lower .95"],
+  upper95 = s$conf.int[, "upper .95"],
+  p.value = s$coefficients[, "Pr(>|z|)"],
+  stringsAsFactors = FALSE
+)
+
+```
+
+
+评估共线性，VIF大于5即是
+```{r}
+cor_matrix <- cor(meta_with_expr[, selected_genes], method = "pearson")
+library(pheatmap)
+pheatmap(cor_matrix, main = "Gene Expression Correlation")
+
+library(car)
+# 注意：VIF 只能用于 lm/glm，Cox 需要转换为 `model.matrix`
+cox_mat <- model.matrix(cox_formula, data = meta_with_expr)[, -1]  # 去掉拦截项
+vif_results <- vif(lm(cox_mat[,1] ~ ., data = as.data.frame(cox_mat)))  # 任意一个响应变量做示意
+
+print(vif_results)
+```
+
+###score
+```{r}
+
+
+```
+

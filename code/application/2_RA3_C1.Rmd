@@ -1,0 +1,2083 @@
+---
+title: "3 Application - RA dataset 3 cohort 1"
+output:
+  html_document:
+    theme: flatly
+    code_folding: hide
+    toc: true
+    toc_float:
+      collapsed: true
+  pdf_document:
+    toc: true
+---
+
+```{r setup, include=FALSE}
+library(ggplot2)
+library(knitr)
+
+knitr::opts_chunk$set(
+  message = FALSE,
+  warning = FALSE,
+  echo = TRUE,
+  results = 'markup',
+  fig.width = 7,        # 图宽
+  fig.height = 5,       # 图高
+  fig.align = 'center', # 图居中
+  fig.retina = 2        # 高清分辨率，图更清晰
+)
+
+# 设置ggplot2的主题，使图形更美观
+theme_set(theme_minimal(base_size = 14) + 
+          theme(
+            panel.grid.major = element_line(color = "grey85"),
+            panel.grid.minor = element_blank(),
+            axis.title = element_text(face = "bold"),
+            plot.title = element_text(hjust = 0.5, face = "bold")
+          ))
+```
+
+
+📘 Workflow Introduction: RA Dataset Analysis (RA3 Project)
+
+This analysis aims to evaluate the dynamic changes in inflammatory signaling and clinical disease activity in rheumatoid arthritis (RA) patients before and after treatment using TNF-associated molecular signatures. Specifically, we analyze two scoring systems:
+
+TNF Score: A composite molecular score based on TNF-related gene expression signatures.
+
+https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE129705
+Data : RNA-sequencing of RA patients initiating anti-TNF therapy
+
+Summary:
+This study profiled whole blood RNA from biologic-naïve RA patients before and after 3 months of anti-TNF treatment to identify molecular predictors of clinical response. Two independent cohorts revealed a consistent treatment-related gene signature. While baseline gene expression differences between responders and non-responders were not globally consistent, cell-type-specific analysis showed innate immune signatures enriched in responders and adaptive signatures in non-responders. These findings were validated in external datasets and supported by neutrophil-to-lymphocyte ratio analysis, highlighting the role of immune cell composition in treatment response.
+
+# Load packages
+```{r include=FALSE}
+# Define main working directory path
+path <- "W:/2022Meta" 
+path <- "/home/users/allstaff/zhang.yim/2022Meta"
+# path <- "/Users/yumi/Downloads/2022Meta"
+path="/Users/yumi/yumi/lab/wehi/2022Meta"
+
+Projectno <- "RA3_C1"
+folder_name<-"3-RA"
+
+# Define subdirectories
+wd  <- file.path(path, "Data", "patient", folder_name)         # Data directory
+ff  <- file.path(path, "Figure", "application", folder_name,Projectno )   # Figure output directory
+tf  <- file.path(path, "Table", "application", folder_name )    # Table output directory
+
+# Create directories if they don't exist
+dir.create(wd, showWarnings = FALSE, recursive = TRUE)
+dir.create(ff, showWarnings = FALSE, recursive = TRUE)
+dir.create(tf, showWarnings = FALSE, recursive = TRUE)
+
+# Output switch: "T" for export, "F" for no export
+output <- "T"
+
+# Load required packages
+required_packages <- c("singscore", "ggplot2", "export", "msigdbr", "limma", "edgeR", "palettetown","tidyverse","ggcorrplot","ggpubr")
+# BiocManager::install(required_packages)
+
+# Load packages
+invisible(lapply(required_packages, library, character.only = TRUE))
+```
+
+```{r,eval=T}
+# R.utils::gunzip(file.path(wd,"GSE129705_RNA-seQC_metrics.txt.gz"), remove = FALSE)
+# R.utils::gunzip(file.path(wd,"GSE129705_c12-ra-wb-bl-mo3-processed-data-file.txt.gz"), remove = FALSE)
+# R.utils::gunzip(file.path(wd,"GSE129705_series_matrix.txt.gz"), remove = FALSE)
+```
+
+
+# 1. RNA-seq data filtering and normalization
+## 1.1 Load raw counts
+🧬 Data Input and Sample Annotation
+This section reads in gene expression data and sample metadata, then prepares them for downstream analysis by organizing sample groupings.
+```{r}
+# Load RNA-seq count data
+count <- read.csv(paste0(wd, "/rna.csv"))
+count <- count[,grep("^C1|Geneid",names(count))]
+# Extract gene names and assign as rownames
+gene <- count[, 1]              # First column contains gene identifiers
+count <- count[, grep("^C(\\d+).*",names(count))]            # Remove gene column to leave numeric matrix
+rownames(count) <- make.names(gene, unique = TRUE)  # Ensure unique and syntactically valid row names
+```
+
+
+```{r}
+# Load sample metadata
+samples <- read.csv(paste0(wd, "/Sample_info.csv"))
+samples <- samples[grep("^C1",samples$sample),]
+samples$group<-samples$eular_response
+samples$group1<-paste(samples$group, samples$time, sep = "_")
+samples$patient<-samples$id
+samples$time<-as.factor(samples$time)
+
+# 提取小数点后的数字
+extract_number <- function(x) {
+  as.numeric(sub(".*\\.", "", x))  # 保留点后面的数字
+}
+
+# 排序
+samples$sortkey <- extract_number(samples$patient)
+count <- count[,order(samples$sortkey)]
+samples <- samples[order(samples$sortkey), ]
+
+
+t1<-levels(samples$time)[2]
+t0<-levels(samples$time)[1]
+
+
+
+# 清理冒号前所有内容
+# samples[,-1] <- lapply(samples[,-1], function(col) {
+#   sub(".*?:\\s*", "", col)
+# })
+```
+
+
+## 1.1 Gene annotation
+🧮 Creating DGEList Object and Calculating RPKM
+This step converts your raw counts into a DGEList object from the edgeR package, which facilitates downstream differential expression analysis. Then it calculates RPKM (Reads Per Kilobase Million) normalization for gene expression.
+```{r}
+load(file=paste0(path,"/Data/RNA/fcanno.RData"))
+```
+
+```{r gene-anno-table}
+# Create a DGEList object for edgeR analysis
+raw_count <- DGEList(
+  counts = count,
+  genes = fcanno[match(rownames(count), fcanno$gene_name), ],  # Annotate genes by matching gene names
+  group = samples$group,
+  samples = samples
+)
+# Rename columns to match sample names
+colnames(raw_count) <- samples$sample
+# Filter out genes with missing GeneID annotation
+raw_count <- raw_count[which(raw_count$genes$GeneID != "NA"), ]
+# Calculate RPKM normalized expression values
+RPKM <- rpkm(raw_count)
+# Set row names to gene IDs for clarity
+rownames(RPKM) <- raw_count$genes$GeneID
+# Summary of gene types in dataset
+table(raw_count$genes$gene_type)
+# Create a data frame with counts of each gene type
+gene_type <- as.data.frame(table(raw_count$genes$gene_type))
+names(gene_type) <- c("gene_type", "number")
+```
+
+### Define group and colors
+```{r}
+# Convert sample grouping variables to factors
+group <- as.factor(raw_count$samples$group)
+# Assign colors to 'group' factor levels using Tableau 10 palette
+group.col <- group
+levels(group)
+levels(group.col) <- c("lightcoral","#9E9E9E" ) # good none
+
+# Factor for sample time points
+group2 <- as.factor(samples$time)
+# Assign custom colors for time points
+group.col2 <- group2
+levels(group.col2) <- c("#e07b3c", "#3c7be0")[1:nlevels(group2)]
+# Save time group factor separately if needed
+time <- group2
+
+# Factor for combined group1 (group + time)
+group3 <- as.factor(samples$group1)
+# Assign colors using the 'pokepal' palette for number of levels in group3
+group.col3 <- group3
+levels(group.col3) <- pokepal(pokemon = 137, spread = nlevels(group3))
+```
+
+## 1.2 Quality Control — Sample Gender Verification
+In this section, I perform quality control by verifying the gender of each sample based on the expression of the XIST gene. XIST is known to be highly expressed in female samples due to its role in X chromosome inactivation, whereas male samples typically show low or no expression. By plotting the XIST expression levels across all samples, we can visually confirm the reported gender and detect any potential sample mix-ups.
+
+After verification, to avoid gender-specific bias in downstream analyses, we remove the XIST gene and all genes located on the Y chromosome from the dataset.
+```{r sample-gender}
+# Find GeneID for XIST gene (a marker for X chromosome activity)
+xistid <- fcanno$GeneID[grep("XIST", fcanno$gene_name)]
+
+# Extract XIST expression (RPKM values) across all samples
+xist_counts <- as.numeric(RPKM[which(rownames(RPKM) == xistid), ])
+
+# Print XIST counts to console
+print(xist_counts)
+
+# Plot barplot of XIST expression by sample
+barplot(
+  xist_counts,
+  names.arg = samples$sample,
+  las = 2,                    # rotate sample names vertically
+  col = as.character(group.col), # use assigned group colors
+  cex.names = 0.7             # reduce font size for names
+)
+
+# Remove XIST gene from raw_count to avoid bias in downstream analyses
+raw_count <- raw_count[-which(raw_count$genes$gene_name == "XIST"), ]
+
+# Remove all genes on chromosome Y (assuming seqid holds chromosome info)
+raw_count <- raw_count[-which(raw_count$genes$seqid == "chrY"), ]
+```
+
+## 1.3 Gene Filtering and Expression Quality Control
+To improve the robustness and interpretability of downstream analyses, we first filter the dataset to retain only protein-coding genes, which are the most functionally relevant and well-annotated.
+
+Next, I apply an expression-level filter using the filterByExpr function to remove genes with consistently low or no expression across samples within groups. This step reduces noise from genes unlikely to contribute meaningful biological signals.
+
+Finally, I assess the proportion of zero counts (genes not expressed) in each sample and visualize it with a barplot. This helps identify samples with unusually high dropout rates that could indicate poor quality or technical issues.
+
+```{r filter-expression}
+# Keep only protein-coding genes
+raw_count <- raw_count[raw_count$genes$gene_type == "protein_coding", , keep.lib.sizes = FALSE]
+
+# Filter lowly expressed genes based on group-wise expression
+isexpr <- filterByExpr(raw_count, group = group,min.count=30)
+count_filtered <- raw_count[isexpr, , keep.lib.sizes = FALSE]
+
+# Show number of genes retained after filtering
+table(isexpr)
+
+# Calculate proportion of zero counts per sample
+zero_proportion <- apply(count_filtered$counts, 2, function(x) sum(x == 0) / length(x))
+
+# Barplot of zero count proportions, colored by group
+barplot(zero_proportion, 
+        names.arg = samples$sample, 
+        las = 2, 
+        col = as.character(group.col), 
+        cex.names = 0.7,
+        main = "Proportion of Zero Counts per Sample",
+        ylab = "Proportion of Zero Counts")
+
+zero_proportion[order(zero_proportion)]
+```
+
+
+
+## 1.4 TMM Normalization and Log-CPM Transformation
+To ensure expression values are comparable across samples, Trimmed Mean of M-values (TMM) normalization is applied. This adjusts for compositional differences between libraries. Then, expression values are log-transformed using log2-counts per million (logCPM) for downstream visualization and modeling.
+```{r }
+# Perform TMM normalization to adjust library sizes
+count_filtered <- calcNormFactors(count_filtered)
+
+# Check normalized sample information (includes norm.factors)
+head(count_filtered$samples)
+
+# Transform to log2-Counts Per Million (logCPM) for downstream use
+logCPM <- cpm(count_filtered, log = TRUE)
+```
+
+```{r,eval=T}
+logcpm <- cpm(raw_count, log = TRUE)
+plot(density(logcpm), main = "Density before filtering", xlab = "log2 CPM")
+logcpm <- cpm(count_filtered, log = TRUE)
+plot(density(logcpm), main = "Density after filtering", xlab = "log2 CPM")
+```
+
+### Lib.size
+```{r,eval=T}
+#plot library size
+barplot(count_filtered$samples$lib.size,
+ ylab="Library Size", names = colnames(count_filtered),
+ las=3, cex.names=0.6, cex.axis=0.8,col=as.character(group.col),
+ args.legend = list(x = "topright",cex = 0.7, bty = "n"))
+
+hist(count_filtered$samples$norm.factors,
+     main = "Histogram of TMM Normalization Factors",
+     xlab = "Normalization Factor",
+     col = "lightblue", border = "black")
+
+#calculate cpm to see density plot
+plotDensities(logCPM,legend = "topright")
+for(i in levels(group)){
+  plotDensities(logCPM[,group==i], legend = "topright", main=i)
+}
+#The samples are quite consistent within groups
+count_filtered$samples[,1:3]
+```
+
+### RLE plot
+```{r RLE,eval=T}
+library(EDASeq)
+plotRLE(raw_count$counts,col=as.character(group.col),las=2,main="Raw count")
+plotRLE(logCPM,col=as.character(group.col),las=2,main="LogCPM",ylim = c(-2, 1))
+```
+
+### Pre scoring
+To quantify the activity of various biological pathways and gene expression signatures across RNA-seq samples, we applied the singscore method, a rank-based scoring algorithm. Using predefined gene sets related to differential expression (DE), rheumatoid arthritis (RA), TNF signaling, hypoxia, and small-molecule response, we computed both unidirectional (enrichment-only) and bidirectional (signed) scores based on the relative ranks of gene expression within each sample. These scores reflect the degree to which each signature is activated or repressed in the dataset and were further integrated into the samples metadata table for downstream analysis.
+
+```{r}
+# 加载 signature 基因集（合并后频率 >=14）
+load(paste0(path, "/signature/3signature_1.RData"))
+sig1 <- pr2$combine  # DE 合并 signature
+
+# 载入 hypoxia signature，区分方向
+hyposig <- read.table(paste0(path, "/Data/RNA/hypoxia/sig_KH/pan_union.txt"),
+                      header = TRUE, sep = "\t", fill = TRUE)
+sig1hypo <- hyposig$GeneSymbol[which(hyposig$direction == "up")]
+sig2hypo <- hyposig$GeneSymbol[which(hyposig$direction == "down")]
+
+# 使用 singscore 对 logCPM 数据排序（转录组表达打分的基础）
+rankData <- singscore::rankGenes(logCPM)
+
+# 从 RNA 特征中提取RA显著上调/下调基因
+feature <- read.csv(paste0(wd, "/../RAfeature.csv"), header = TRUE) # whole blood
+f2 <- subset(feature, T.test.RA.HC._adj.P.Val < 5e-7)
+f2$Name <- unlist(lapply(f2$Name, function(x) strsplit(x, ":")[[1]][2]))
+sig3 <- unique(f2$Name[which(f2$T.test.RA.HC._t > 0)])
+sig4 <- unique(f2$Name[which(f2$T.test.RA.HC._t < 0)])
+
+feature <- read.csv(paste0(wd, "/../SynovialRA_RNAsig.csv"), header = TRUE)
+feature$q.value.  <- feature$q.value. %>% as.numeric
+feature$Score  <- feature$Score %>% as.numeric
+f2 <- feature %>%
+  filter(q.value. < 2, abs(Score) > 3.1)
+
+# RA signature 上调/下调基因
+sig3synovial <- unique(f2$Gene[which(f2$Score > 0)])
+sig4synovial <- unique(f2$Gene[which(f2$Score < 0)])
+length(sig3)  # 显著上调基因数
+length(sig4)  # 显著下调基因数
+length(sig1hypo)
+length(sig2hypo)
+
+# ✅ 单方向 gene sets
+gene_set_single_direction <- list(
+  DE = sig1,
+  RA = c(sig3,sig4),
+  TNFhallmark= c(pr2$Hallmarkup,pr2$Hallmarkdown),
+  RAWBsmall = c(pr2$RAWBsmallup,pr2$RAWBsmalldown),
+  hypoxia = pr2$hypoxia
+)
+
+# ✅ 双方向 gene sets
+gene_set_bidirectional <- list(
+  DE = list(up = pr2$DEup, down = pr2$DEdown),
+  RA = list(up = sig3, down = sig4),
+  TNFhallmark = list(up = pr2$Hallmarkup, down = pr2$Hallmarkdown),
+  RAWBsmall = list(up = pr2$RAWBsmallup, down = pr2$RAWBsmalldown),
+  hypoxia = list(up = sig1hypo, down = sig2hypo)
+)
+
+
+# ✅ 无方向打分（用于整体 signature 富集）
+scoredf <- simpleScore(rankData, upSet = sig1)
+scoredf1 <- simpleScore(rankData, upSet = c(sig3,sig4))
+scoredf.TNFhallmark<- simpleScore(rankData,upSet = c(pr2$Hallmarkup,pr2$Hallmarkdown))
+scoredf.RAWBsmall<-simpleScore(rankData, upSet = c(pr2$RAWBsmallup,pr2$RAWBsmalldown))
+scoredf.hypoxia <- simpleScore(rankData, upSet =pr2$hypoxia)
+
+#c("TSC22D3","ZNF503") "ID1" # down reg in DE
+ 
+# ✅ 有方向打分（根据上调与下调基因计算 signed score）
+# scoredf <- simpleScore(rankData, upSet = pr2$DEup,downSet=pr2$DEdown)
+# scoredf1 <- simpleScore(rankData, upSet = sig3,downSet = sig4)
+# scoredf.TNFhallmark<- simpleScore(rankData, downSet = pr2$Hallmarkdown,upSet =pr2$Hallmarkup)
+# scoredf.RAWBsmall<-simpleScore(rankData, upSet = pr2$RAWBsmallup,downSet=pr2$RAWBsmalldown)
+# scoredf.hypoxia <- simpleScore(rankData, upSet =sig1hypo,downSet=sig2hypo)
+scoredf.RAsynovial <- simpleScore(rankData, upSet =sig3synovial,downSet=sig4synovial)
+
+
+samples$tnfscore<-scoredf$TotalScore
+samples$rascore<-scoredf1$TotalScore
+samples$TNFhallmarkscore<-scoredf.TNFhallmark$TotalScore
+# samples$RAWBsmallscore<-scoredf.RAWBsmall$TotalScore
+samples$hypoxia.score<-scoredf.hypoxia$TotalScore
+samples$RAsynovial.score<-scoredf.RAsynovial$TotalScore
+```
+
+#### correlation between scores
+```{r}
+# 提取score列
+score_cols <- grep("[A-Za-z\\.]+score",names(samples))
+score_data <- samples[, score_cols]
+
+# 计算相关矩阵和p值矩阵（Pearson相关）
+cor_mat <- cor(score_data, use = "pairwise.complete.obs", method = "pearson")
+
+# 计算p值矩阵
+cor_p_mat <- matrix(NA, nrow = length(score_cols), ncol = length(score_cols))
+colnames(cor_p_mat) <- rownames(cor_p_mat) <- score_cols
+
+for (i in 1:length(score_cols)) {
+  for (j in 1:length(score_cols)) {
+    test <- cor.test(score_data[[i]], score_data[[j]], method = "pearson")
+    cor_p_mat[i, j] <- test$p.value
+  }
+}
+
+# 绘制相关系数热图
+ggcorrplot(cor_mat, 
+           method = "circle",          # 圆形图标
+           type = "lower",            # 只显示下三角
+           p.mat = cor_p_mat,         # 显著性p值矩阵
+           sig.level = 0.05,          # 显著性阈值
+           insig = "blank",           # 不显著的留空
+           lab = TRUE,                # 显示相关系数数字
+           lab_size = 4,
+           colors = c("blue", "white", "red"),
+           title = "Correlation matrix of signature scores",
+           legend.title = "Correlation")
+
+```
+
+#### stat of scores
+```{r}
+# 获取所有 score 列名
+score_cols <- grep("[A-Za-z\\.]+score", names(samples), value = TRUE)
+group_vars <- c("group1", "time")
+
+# 保存结果
+pairwise_results <- list()
+
+# 循环每个分组变量
+for (group in group_vars) {
+  cat("=== Grouping by:", group, "===\n")
+  
+  for (score in score_cols) {
+    df <- samples[, c(group, score)]
+    df <- na.omit(df)
+    colnames(df) <- c("group", "value")
+    
+    # 确保分组是因子（重要）
+    df$group <- as.factor(df$group)
+    
+    ngroup <- length(unique(df$group))
+    
+    if (ngroup == 2) {
+  # 统计描述
+  stat <- df %>%
+    group_by(group) %>%
+    summarise(
+      mean = mean(value),
+      sd = sd(value),
+      median = median(value),
+      .groups = "drop"
+    ) %>%
+    pivot_wider(names_from = group, values_from = c(mean, sd, median), names_sep = "_")
+    names(stat)<-c("mean_1","mean_2","sd_1","sd_2","median_1","median_2")
+  
+  # 检验
+  test <- t.test(value ~ group, data = df)
+  res <- data.frame(
+    score = score,
+    group_by = group,
+    group1 = levels(df$group)[1],
+    group2 = levels(df$group)[2],
+    p_value = test$p.value,
+    summary = NA
+  )
+
+
+  
+  # 合并统计描述
+  res <- cbind(res, stat)
+} else if (ngroup > 2)  {
+  # 多组：做 pairwise wilcox
+  pair_test <- pairwise.wilcox.test(df$value, df$group, p.adjust.method = "fdr")
+  
+  # 整理成数据框
+  pvals <- as.data.frame(as.table(pair_test$p.value))
+  colnames(pvals) <- c("group1", "group2", "p_value")
+  pvals$score <- score
+  pvals$group_by <- group
+  
+  # 补充每组统计
+  stat <- df %>%
+    group_by(group) %>%
+    summarise(
+      mean = mean(value),
+      sd = sd(value),
+      median = median(value),
+      .groups = "drop"
+    ) %>%
+    mutate(stat_str = paste0("mean=", round(mean, 3), ", sd=", round(sd, 3), ", median=", round(median, 3))) %>%
+    dplyr::select(group, stat_str)
+  
+  stat_combined <- paste(stat$group, stat$stat_str, collapse = " | ")
+  pvals$summary <- stat_combined
+  
+  res <- pvals[, c("score", "group_by", "group1", "group2", "p_value", "summary")]
+  res$mean_1 <- NA
+res$mean_2 <- NA
+res$sd_1 <- NA
+res$sd_2 <- NA
+res$median_1 <- NA
+res$median_2 <- NA
+
+} else {
+      res <- NULL
+    }
+    
+    if (!is.null(res)) {
+      pairwise_results[[paste(score, group, sep = "_")]] <- res
+    }
+  }
+}
+
+
+# 合并所有结果
+final_pairwise <- do.call(rbind, pairwise_results)
+
+# 查看显著结果
+subset(final_pairwise, p_value < 0.05)
+
+if(output=="T"){write.csv(final_pairwise,paste0(tf,"/1_P_wilcox_pairwise",Projectno,".csv"))}
+```
+
+
+#### plot
+```{r}
+# 只保留显著结果（如 p < 0.05）
+sig_res <- subset(final_pairwise, p_value < 0.05)
+
+# 可选：只画某一个分组变量
+# sig_res <- subset(sig_res, group_by == "group1")
+
+# 建立图列表，逐个图保存或展示
+plot_list <- list()
+
+for (i in 1:nrow(sig_res)) {
+  row <- sig_res[i, ]
+  score_col <- row$score
+  group_var <- row$group_by
+  g1 <- as.character(row$group1)
+  g2 <- as.character(row$group2)
+  pval <- signif(row$p_value, 3)
+  
+  df <- samples[, c(score_col, group_var)]
+  colnames(df) <- c("score_value", "group")
+  df <- na.omit(df)
+  df$group <- as.factor(df$group)
+  
+  # 如果 group1/group2 不在 group 列表中，跳过
+  if (!(g1 %in% df$group && g2 %in% df$group)) next
+  
+  p <- ggplot(df, aes(x = group, y = score_value, fill = group)) +
+    geom_boxplot(outlier.shape = NA, width = 0.6) +
+    geom_jitter(width = 0.2, alpha = 0.4) +
+    stat_compare_means(comparisons = list(c(g1, g2)), method = "wilcox.test", label = "p.signif") +
+    labs(title = paste(score_col, "by", group_var),
+         y = score_col,
+         x = group_var) +
+    theme_minimal() +
+    theme(legend.position = "none")
+  
+  plot_list[[paste0(score_col, "_", group_var, "_", g1, "_", g2)]] <- p
+  
+}
+
+# 展示前几个图
+lapply(plot_list,print)
+# 或者保存图像
+# ggsave("score_by_group1_tnfscore_vs_good.png", plot = plot_list[["tnfscore_group1_no_good"]], width = 6, height = 4)
+
+# 批量保存（可选）
+# for (name in names(plot_list)) {
+#   ggsave(paste0(name, ".png"), plot = plot_list[[name]], width = 6, height = 4)
+# }
+```
+
+
+#### factor names
+```{r}
+samples$lib.size<-as.numeric(count_filtered$samples$lib.size)
+samples$zero<-as.numeric(zero_proportion)
+
+lib.size<-count_filtered$samples$lib.size
+group1<-lib.size
+group.col1<- colorRampPalette(c("gold","deepskyblue" ))(length(group1))[rank(group1)]
+
+group4<-zero_proportion
+group.col4<- colorRampPalette(c("pink","blue" ))(length(group4))[rank(group4)]
+
+group_name_list <- c("group", "time", "eular_response", "ccp_status_bl", "rf_status_bl",
+                     "tnfscore", "rascore","lib.size","zero","hypoxia.score")
+
+group_name_list_type <- c("factor", "factor", "factor", "factor", "factor", 
+                          "numeric", "numeric", "numeric","numeric","numeric")
+
+for(i in seq_along(group_name_list)){
+  varname <- group_name_list[i]
+  vartype <- group_name_list_type[i]
+  
+  if(vartype == "factor"){
+    samples[[varname]] <- factor(samples[[varname]])
+  } else if(vartype == "numeric"){
+    samples[[varname]] <- as.numeric(as.character(samples[[varname]]))
+  }
+}
+```
+
+
+## 1.5.MDS Plot: Sample Clustering by Group
+Multidimensional Scaling (MDS) plots help assess global expression pattern differences between samples. Each point represents a sample, and distance reflects overall expression dissimilarity.
+
+```{r,eval=T}
+# MDS colored by experimental group
+plotMDS(count_filtered,
+        col = as.character(group.col),
+        main = "MDS by Drug response")
+#blue- good response
+
+# MDS colored by timepoint
+plotMDS(count_filtered,
+        col = as.character(group.col2),
+        pch = 16,
+        labels = colnames(count_filtered),
+        cex = 1,
+        lwd = 1.5,
+        xlab = "Dim 1",
+        ylab = "Dim 2",
+        main = "MDS by Time")
+
+plotMDS(count_filtered,
+        col = as.character(group.col1),
+        main = "MDS by Library Size")
+
+plotMDS(count_filtered,
+        col = as.character(group.col4),
+        main = "MDS by Zero%")
+
+# MDS colored by combined group and time (group1)
+plotMDS(count_filtered,
+        col = as.character(group.col3),
+        pch = 16,
+        labels = colnames(count_filtered),
+        cex = 1,
+        lwd = 1.5,
+        xlab = "Dim 1",
+        ylab = "Dim 2",
+        main = "MDS by Drug response+Time")
+
+# Optional: Export plot to PowerPoint
+if (output == "T") {
+  graph2ppt(file = paste0(ff, "/1_MDS_", Projectno, ".ppt"),
+            width = 3,
+            height = 3)
+}
+```
+
+
+### PCA
+```{r PCA,eval=T}
+#https://bioconductor.org/packages/devel/bioc/vignettes/PCAtools/inst/doc/PCAtools.html
+
+library(PCAtools)
+library(ggrepel)
+
+# ---- Step 2: PCAtools 的 pairsplot 使用 ----
+# 准备 metadata
+rownames(samples) <- samples$sample  # 确保样本名一致
+
+# 用 PCAtools 做 PCA（自动做中心化/标准化）
+p <- pca(logCPM, metadata = samples)
+
+# 2. 绘制样本 PCA 图（用metadata某个分组变量着色）
+dev.new()
+ biplot(p, showLoadings = F,colby = 'group',
+       colkey = levels(group.col),
+       lab=NULL,
+    legendPosition = 'right',
+    labSize =1, pointSize = 2, sizeLoadingsNames = 1)
+if(output=="T"){
+  graph2ppt(file=paste0(ff,"/1_PCA_group.pptx"),width=5,height=4)}
+  
+   biplot(p, showLoadings = F,colby = 'time',
+       colkey = (levels(group.col2)),
+       lab=NULL,
+    legendPosition = 'right',
+    labSize = 1, pointSize = 2, sizeLoadingsNames = 1)
+if(output=="T"){
+  graph2ppt(file=paste0(ff,"/1_PCA_time.pptx"),width=5,height=4)}
+
+    biplot(p, showLoadings = F,colby = 'tnfscore',lab=NULL,
+    legendPosition = 'right',
+    labSize = 2.8, pointSize = 4.5, sizeLoadingsNames = 5)
+    
+      biplot(p, showLoadings = F,colby = 'rascore',lab=NULL,
+    legendPosition = 'right',
+    labSize = 2.8, pointSize = 4.5, sizeLoadingsNames = 5)
+      
+# 3. 查看PC贡献（方差解释比例）
+screeplot(p, axisLabSize = 12)
+
+# 4. 查看变量（基因）贡献
+plotloadings(p,
+    rangeRetain = 0.01,
+    labSize = 4.0,
+    title = 'Loadings plot',
+    subtitle = 'PC1, PC2, PC3, PC4, PC5',
+    caption = 'Top 1% variables',
+    drawConnectors = TRUE)
+
+# 5. 计算样本特征变量（metadata）与PC的相关性
+  eigencorplot(p, components = getComponents(p, seq_len(4)),
+    metavars = group_name_list[-c(8:10,3)],
+    col = c('white', 'cornsilk1', 'gold', 'forestgreen', 'darkgreen'),
+    cexCorval = 1.2,
+    fontCorval = 2,
+    posLab = 'all',
+    rotLabX = 45,
+    scale = TRUE,
+    main = bquote(Principal ~ component ~ Pearson ~ r^2 ~ clinical ~ correlates),
+    plotRsquared = TRUE,
+    corFUN = 'pearson',
+    corUSE = 'pairwise.complete.obs',
+    corMultipleTestCorrection = 'BH',
+    signifSymbols = c('****', '***', '**', '*', ''),
+    signifCutpoints = c(0, 0.0001, 0.001, 0.01, 0.05, 1))
+  
+   if(output=="T"){
+  graph2ppt(file=paste0(ff,"/1_PCA_eigen.pptx"),width=7,height=5)}
+```
+
+#### ggpairs
+```{r,eval=F}
+library(GGally)
+library(rlang)
+n=4
+
+palette_colors <- pokepal(pokemon = 137, spread = 8) # 颜色调色板
+cont_colors <- colorRampPalette(c("blue", "white", "red"))(100)
+
+# 假设 p$rotated 是 PCA 结果，行是样本，列是 PC1, PC2,...
+# samples 是元数据，行名和 p$rotated 的行名对应
+
+for(group_var in group_name_list[-c(1,2)]){
+  
+  group_vec <- samples[[group_var]]
+  
+  # 转因子（如果是字符）
+  if(is.character(group_vec)){
+    group_vec <- factor(group_vec)
+  }
+  is_continuous <- is.numeric(group_vec)
+  
+ # 颜色映射
+  if (is_continuous) {
+    color_scale <- scale_color_gradientn(colors = cont_colors)
+    fill_scale <- scale_fill_gradientn(colors = cont_colors)
+  } else {
+    n_levels <- length(levels(group_vec))
+    colors_use <- rep(palette_colors, length.out = n_levels)
+    names(colors_use) <- levels(group_vec)
+    color_scale <- scale_color_manual(values = colors_use)
+    fill_scale <- scale_fill_manual(values = colors_use)
+  }
+  
+  # 合并pca和分组变量
+  plot_data <- data.frame(p$rotated[,1:4])
+  
+  # 确保pca和samples行顺序对应，如果不对应需调整
+  if(!all(rownames(plot_data) == rownames(samples))){
+    stop("p$rotated 和 samples 的行名顺序不一致！请检查")
+  }
+  
+  plot_data[[group_var]] <- group_vec
+  
+  # 因子转换（便于配色）
+  # if(!is.factor(plot_data[[group_var]])){
+  #   plot_data[[group_var]] <- factor(plot_data[[group_var]])
+  # }
+  
+  if(is_continuous==F&group_var%in%c("ETHNICITY","location_of_joint_biopsy")==F){
+
+  pp <- ggpairs(plot_data,
+                mapping = aes_string(color = group_var, alpha = 0.7),
+                upper = list(continuous = wrap("cor", size = 4)),
+                lower = list(continuous = wrap("points", size=1.5)),
+                diag = list(continuous = wrap("densityDiag"),
+              progress = FALSE)
+  ) +
+    theme_bw() +
+    theme(legend.position = "right")+
+    color_scale+
+    fill_scale
+
+  }else{
+    pp <- ggpairs(plot_data,
+                upper = list(continuous = wrap("cor", size = 4)),
+                lower = list(continuous = wrap("points", size=1.5)),
+                diag = list(continuous = wrap("densityDiag"),
+              progress = FALSE)
+  ) +
+    theme_bw() +
+    theme(legend.position = "right")
+  }
+  
+
+print(pp)
+  
+  if(exists("output") && output == "T"){ 
+    ff <- ifelse(exists("ff"), ff, ".") # 默认当前目录
+    dir.create(file.path(ff, "pairsplot"), showWarnings = FALSE)
+    jpeg(filename = paste0(ff, "/pairsplot/1_ggpairsPCA_",Projectno,"_",group_var,".jpeg"), 
+         width = 13 + 0.23*nchar(group_var), height = 7, units = "in", res = 300)
+    print(pp)
+    dev.off()
+  }
+}
+
+
+```
+
+### Cross plot - TNF score RA score
+```{r,eval=T}
+# 确保 group 是因子变量
+samples$group <- factor(samples$group)
+samples$tnfscore <- as.numeric(samples$tnfscore)
+samples$rascore <- as.numeric(samples$rascore)
+
+# 散点图
+ggplot(samples, aes(x = rascore, y = tnfscore, color = group)) +
+  geom_point(size = 3, alpha = 0.8) +
+  scale_color_manual(values = levels(group.col) )+
+  theme_minimal(base_size = 14) +
+  labs(
+    x = "RA Signature Score",
+    y = "TNF Signature Score",
+    color = "Group",
+    title = "RA vs TNF Signature Scores by Group"
+  ) +
+  theme(
+    panel.grid = element_blank(),
+    legend.position = "right"
+  )
+
+ggplot(samples, aes(x = rascore, y = tnfscore, color = time)) +
+  geom_point(size = 3, alpha = 0.8) +
+  scale_color_manual(values = levels(group.col2) )+
+  theme_minimal(base_size = 14) +
+  labs(
+    x = "RA Signature Score",
+    y = "TNF Signature Score",
+    color = "Group",
+    title = "RA vs TNF Signature Scores by Timepoint"
+  ) +
+  theme(
+    panel.grid = element_blank(),
+    legend.position = "right"
+  )
+
+cor.test(samples$tnfscore,samples$rascore) #correlation test
+```
+
+
+```{r}
+ggplot(samples, aes(x = hypoxia.score, y = tnfscore, color = group)) +
+  geom_point(size = 3, alpha = 0.8) +
+  scale_color_manual(values = levels(group.col) )+
+  theme_minimal(base_size = 14) +
+  labs(
+    x = "Hypoxia Signature Score",
+    y = "TNF Signature Score",
+    color = "Group",
+    title = "Hypoxia vs TNF Signature Scores by Group"
+  ) +
+  theme(
+    panel.grid = element_blank(),
+    legend.position = "right"
+  )
+
+
+ggplot(samples, aes(x = hypoxia.score, y = tnfscore, color = time)) +
+  geom_point(size = 3, alpha = 0.8) +
+  scale_color_manual(values = levels(group.col2) )+
+  theme_minimal(base_size = 14) +
+  labs(
+    x = "Hypoxia Signature Score",
+    y = "TNF Signature Score",
+    color = "Group",
+    title = "Hypoxia vs TNF Signature Scores by Timepoint"
+  ) +
+  theme(
+    panel.grid = element_blank(),
+    legend.position = "right"
+  )
+
+cor.test(samples$tnfscore,samples$hypoxia.score) #correlation test
+```
+
+### Heatmap
+🔥 2. 热图 Heatmap（展示 DEGs 表达情况）
+✅ 取前若干个显著基因（如前100个），并取 logCPM 表达值
+```{r,eval=T}
+heatmap_list<-list("TNF signature"=c("NFKBIA", "TNFAIP3", "NFKB2", "BIRC3", "CD83", "IRF1", "NFKBIE", "TNIP1", "RELB", "TSC22D3", "ZNF503"),  #signature genes + 2 downreg
+                "TNF family"= c(
+  "TNF", "LTA", "FASLG", "TNFSF10", "TNFSF11", "TNFSF12", "TNFSF13",
+  "TNFSF13B", "TNFSF14", "TNFSF15", "TNFSF18", "TNFSF4", "TNFSF5",
+  "TNFSF6", "TNFRSF1A", "TNFRSF1B", "TNFRSF10A", "TNFRSF10B", "TNFRSF10C",
+  "TNFRSF10D", "TNFRSF11A", "TNFRSF11B", "TNFRSF12A", "TNFRSF13B",
+  "TNFRSF14", "TNFRSF17", "TNFRSF18", "TNFRSF19", "TNFRSF25", "TNFRSF4",
+  "TNFRSF5", "TNFRSF6B", "TNFRSF8", "TNFRSF9"
+)   ,
+"TNF Hallmark"=c(pr2$Hallmarkdown,pr2$Hallmarkup),
+"Chemokine"=c("CXCL1", "CXCL2", "CXCL3", "CXCL5", "CXCL6", "CXCL8", "CXCL9", "CXCL10",
+  "CXCL11", "CXCL12", "CXCL13", "CXCL14", "CXCL16", "CXCL17",
+  "CCL1", "CCL2", "CCL3", "CCL4", "CCL5", "CCL7", "CCL8", "CCL11",
+  "CCL17", "CCL18", "CCL19", "CCL20", "CCL21", "CCL22", "CCL24", "CCL25", "CCL26", "CCL27", "CCL28","CX3CL1", "XCL1", "XCL2")
+)
+```
+
+```{r,eval=T}
+library(pheatmap)
+
+for(i in 1:length(heatmap_list)){
+  
+top100_genes <- heatmap_list[[i]]
+
+# 过滤表达矩阵（只取存在的基因）
+genes_available <- top100_genes[top100_genes %in% rownames(logCPM)]
+mat <- logCPM[genes_available, ]  # 行是基因，列是样本
+
+# 构造 annotation dataframe（假设 samples$group1 是预处理过的分组变量）
+annotation_col <- data.frame(Group = samples$group1)
+rownames(annotation_col) <- colnames(mat)
+
+# 提取所有分组标签
+group_levels <- unique(annotation_col$Group)
+
+# 手动指定颜色
+group_colors <- c(
+  # 紫色系（Pre）
+  " Good_ BASELINE"    = "#C084FC",  # 浅紫（紫水晶）
+  " None_ BASELINE"    = "#9C27B0",  # 中紫（鲜亮）
+
+  # 绿色系（Post）
+  " Good_ MONTH 3"   = "#A5D6A7",  # 浅绿（清新）
+  " None_ MONTH 3"   = "#43A047"  # 中绿（亮度高）
+)
+
+
+# annotation_colors 要求是 list，每个注释列是一个命名向量
+ann_colors <- list(Group = group_colors)
+
+
+# 自定义颜色：蓝 - 白 - 红
+my_palette <- colorRampPalette(c("navy", "white", "firebrick3"))(100)
+
+# 自定义分段：-2 到 2，固定上下限
+my_breaks <- seq(-2, 2, length.out = 101)  # 注意要比颜色多 1 个值
+
+# 画热图
+p<-pheatmap(mat,
+         annotation_col = annotation_col,
+         annotation_colors = ann_colors,
+         #cluster_cols = F,
+         scale = "row",  # 按行标准化
+         color = my_palette,
+         breaks = my_breaks,
+         #show_rownames = F,
+         show_colnames = F,
+         fontsize_col = 10,
+         clustering_distance_rows = "euclidean",
+         clustering_distance_cols = "euclidean",
+         clustering_method = "complete",
+         main = paste0(names(heatmap_list)[[i]]," Genes Heatmap")
+         # main = "Top 100 DEGs - All Comparison"
+         )
+
+print(p)
+
+}
+```
+
+### BCV plot
+```{r,eval=T}
+group1 <- factor(samples$group1)
+design <- model.matrix(~ 0 + group1)
+colnames(design) <- make.names(colnames(design))  # ensure syntactically valid names
+```
+
+✅ 第一段：找出高 biological coefficient of variation (BCV) 的基因并可视化表达
+```{r BCV,eval=F}
+Disp<-estimateDisp(count_filtered, design, robust=TRUE)
+plotBCV(Disp)
+table(Disp$prior.df==min(Disp$prior.df))
+
+top_BCV<-order(Disp$prior.df)[1:10]
+BCV_name<-Disp$genes$gene_name[top_BCV]
+BCV_x<-Disp$AveLogCPM[top_BCV]
+BCV_y<-sqrt(Disp$tagwise.dispersion[top_BCV])#standard deviation in object but variation in BCV plot
+plotBCV(Disp)
+points(BCV_x,BCV_y,col="red",pch=19,cex=1)
+text(BCV_x,BCV_y,BCV_name,pos=4)
+z<-Disp$genes[top_BCV,]
+z
+
+RPKM_filter<-rpkm(count_filtered)
+count<-RPKM_filter[match(rownames(Disp)[top_BCV],rownames(RPKM_filter)),]
+rownames(count)<-BCV_name
+for(i in 1:nrow(count)){
+  barplot(count[i,],col=as.character(group.col),names.arg = samples$sample, las=2, main = rownames(count)[i])
+}
+```
+✅ 第二段：可视化 batch effect 
+```{r Visulize-batch-effect,eval=F}
+logCPM_BC <- removeBatchEffect(logCPM, batch = samples$patient, design = design)
+plotMDS(logCPM_BC, col=as.character(group.col2), main="MDS after batch correction")
+```
+
+
+### Expression box plot of TNF signature
+```{r}
+# 提取 logCPM 中 sig1 基因的数据
+expr_df <- logCPM[rownames(logCPM) %in% sig1, ]
+expr_df <- as.data.frame(expr_df)
+expr_df$gene <- rownames(expr_df)
+
+# 把数据从 wide 变为 long format
+expr_long <- melt(expr_df, id.vars = "gene", variable.name = "sample", value.name = "logCPM")
+
+# 加入分组信息
+expr_long <- merge(expr_long, samples[, c("sample", "group1")], by = "sample")
+
+# 确保 group1 是因子
+samples$group1<-factor(samples$group1)
+
+# 给 group1 每个level分配颜色，两色交替重复3次
+group1_colors <- rep(levels(group.col2), times = 3)
+names(group1_colors) <- levels(samples$group1)
+
+# 画图
+ggplot(expr_long, aes(x = group1, y = logCPM, fill = group1)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.2, size = 0.8, alpha = 0.6) +
+  facet_wrap(~ gene, scales = "free_y") +
+  scale_fill_manual(values = group1_colors) +
+  labs(title = "Expression of TNF signature genes",
+       x = "Group1", y = "logCPM", fill = "Group1") +
+  theme_bw(base_size = 12) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+#### stat
+```{r}
+# 确保分组列是因子
+samples$group1 <- factor(samples$group1)
+samples$time <- factor(samples$time)  # 如果有time列
+
+# 合并 logCPM + gene + sample + group 信息
+expr_df <- logCPM[rownames(logCPM) %in% sig1, ]
+expr_df <- as.data.frame(expr_df)
+expr_df$gene <- rownames(expr_df)
+expr_long <- melt(expr_df, id.vars = "gene", variable.name = "sample", value.name = "logCPM")
+expr_long <- merge(expr_long, samples[, c("sample", "group1", "time")], by = "sample")
+expr_long$time<-factor(expr_long$time, levels=c(" BASELINE"," MONTH 3"))
+expr_long0<- expr_long
+
+# 1. 在 time 内做 Pre vs Post 检验
+res_time <- expr_long0 %>%
+  group_by(gene) %>%
+  summarise(
+    ttest = list(tryCatch(t.test(logCPM ~ time), error = function(e) NA)),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    pval = sapply(ttest, function(x) if (is.list(x)) x$p.value else NA),
+    diff = sapply(ttest, function(x) if (is.list(x)) x$estimate[1] - x$estimate[2] else NA),  # Pre - Post
+    direction = case_when(
+      is.na(diff) ~ NA_character_,
+      diff > 0 ~ "down in Post",
+      diff < 0 ~ "up in Post",
+      TRUE ~ "no change"
+    ),
+    padj = p.adjust(pval, method = "BH")
+  ) %>%
+  dplyr::select(gene, pval, padj, diff, direction)
+
+res_time <- res_time %>% mutate(padj = p.adjust(pval, method = "BH"))
+res_time
+
+if(output=="T"){write.csv(res_time,paste0(tf,"/1_P_ttest_siggene",Projectno,".csv"))}
+```
+
+
+```{r}
+# 分组名拆分
+expr_long <- expr_long0 %>%
+  mutate(patient_group = gsub("_.*", "", group1),
+         tp = gsub(".*_", "", group1))
+
+
+patient_groups <- levels(factor(expr_long$patient_group))
+
+res_group1_all <- lapply(patient_groups, function(pg) {
+  expr_long %>%
+    filter(patient_group == pg) %>%
+    group_by(gene) %>%
+    summarise(
+      ttest = list(tryCatch(t.test(logCPM ~ tp), error = function(e) NA)),
+      .groups = "drop"
+    ) %>%
+    mutate(
+      pval = sapply(ttest, function(x) if (is.list(x)) x$p.value else NA),
+      diff = sapply(ttest, function(x) if (is.list(x)) x$estimate[1] - x$estimate[2] else NA),  # Pre - Post
+      direction = case_when(
+        is.na(diff) ~ NA_character_,
+        diff > 0 ~ "down in Post",
+        diff < 0 ~ "up in Post",
+        TRUE ~ "no change"
+      ),
+      padj = p.adjust(pval, method = "BH"),
+      patient_group = pg
+    ) %>%
+    dplyr::select(gene, patient_group, pval, padj, diff, direction)
+}) %>% bind_rows()
+
+# 查看合并结果
+res_group1_all
+```
+
+## 1.6.DE - limma voom
+Using limma with the voom-transformed data, DE genes are identified between selected patient groups. The results include logFC, p-values, and adjusted p-values (FDR).
+```{r,eval=T}
+## ---------------------------
+## Limma-trend differential expression pipeline
+## Suitable for log2-CPM RNA-seq data
+## This pipeline supports multiple contrasts and includes robust eBayes
+## ---------------------------
+
+# 1. Define groups and design matrix
+group1 <- factor(samples$group1)
+design <- model.matrix(~ 0 + group1)
+colnames(design) <- make.names(colnames(design))  # ensure syntactically valid names
+
+# 2. Fit linear model 建模病人间相关性
+patient<-as.factor(samples$patient)
+```
+
+
+```{r,eval=F}
+# fit<- edgeR::voomLmFit(count_filtered, design, block=patient,plot=T,
+#                  sample.weights=F)
+# save(fit,file=file.path(tf,"fit.RData"))
+```
+
+
+```{r,eval=T}
+load(file=file.path(tf,"fit.RData"))
+
+# 3. Define contrasts of interest
+contrast <- makeContrasts(
+  RprevsNRpre     = group1.Good_.BASELINE - group1.None_.BASELINE,
+  RpostvsRpre     = group1.Good_.MONTH.3 - group1.Good_.BASELINE,
+  NRpostvsNRpre   = group1.None_.MONTH.3 - group1.None_.BASELINE,
+  levels = design
+)
+contrast 
+
+# 4. Apply contrasts and empirical Bayes moderation
+fit_cont <- contrasts.fit(fit, contrast)
+fit_cont <- eBayes(fit_cont, trend = TRUE, robust = TRUE)  # trend=TRUE for RNA-seq, robust=TRUE handles outliers
+
+plotSA(fit_cont)
+top.tab<-topTable(fit_cont,number=100)
+head(top.tab)
+
+# 5. Summarize differential expression results
+DT <- decideTests(fit_cont,lfc = 0,p.value = 0.05)  
+summary(DT)  # view number of DEGs in each contrast
+
+# 6. Extract DE gene lists (FDR < 0.05 and |log2FC| > 1)
+DE_res <- list()
+DE_genelist <- data.frame()
+
+for (i in seq_len(ncol(fit_cont$coefficients))) {
+  contrast_name <- colnames(fit_cont$coefficients)[i]
+  res <- topTable(fit_cont, coef = contrast_name, number = Inf)
+  res$Comparison <- contrast_name
+  
+  # Store full result and extract significant genes
+  DE_res[[contrast_name]] <- res
+  DE_genelist <- rbind(DE_genelist, subset(res, adj.P.Val < 0.05 & abs(logFC) > 0))
+}
+```
+
+### Volcano
+🌋 1. 火山图 Volcano Plot
+我们用 ggplot2 来画图。对所有 DE_res 里的对比组都画火山图
+```{r,eval=T}
+# 创建一个列表保存所有 volcano 图
+volcano_plots <- list()
+
+# 循环画图
+for (name in names(DE_res)) {
+  res <- DE_res[[name]]
+  res$threshold <- with(res, ifelse(adj.P.Val < 0.05 & abs(logFC) > 1,
+                                    ifelse(logFC > 1, "Up", "Down"), "Not sig"))
+  
+  p <- ggplot(res, aes(x = logFC, y = -log10(adj.P.Val), color = threshold)) +
+    geom_point(alpha = 0.6, size = 1.5) +
+    scale_color_manual(values = c("Up" = "#D62728", "Down" = "#1F77B4", "Not sig" = "grey")) +
+    theme_minimal() +
+    labs(title = paste("Volcano Plot:", name),
+         x = "log2 Fold Change", y = "-log10(adj.P.Val)") +
+    geom_vline(xintercept = c(-1, 1), linetype = "dashed", color = "black") +
+    geom_hline(yintercept = -log10(0.05), linetype = "dashed", color = "black")
+  
+  # 保存到列表
+  volcano_plots[[name]] <- p
+  print(p)
+}
+```
+
+
+
+## 1.7.Pathway analysis
+### GO
+```{r,eval=T}
+fit_cont$genes$EntrezID<-NA
+x<-bitr(fit_cont$genes$gene_name, fromType="SYMBOL", toType="ENTREZID", OrgDb="org.Hs.eg.db")
+fit_cont$genes$EntrezID<-x$ENTREZID[match(fit_cont$genes$gene_name,x$SYMBOL)]
+```
+
+```{r,eval=T}
+go_all<-data.frame()
+
+for(i in 1:ncol(contrast)){
+  go_res<-goana(fit_cont,FDR=0.1,species = "Hs",geneid=fit_cont$genes$EntrezID,coef=colnames(contrast)[i])
+  if(nrow(go_res)<1){next}
+  go_res$Comparison=colnames(contrast)[i]
+  go_all<-rbind(go_all,go_res)
+}
+
+go_all$project<-Projectno
+go_all<-subset(go_all,P.Up<0.05|P.Down<0.05)
+
+if(output=="T"){write.csv(go_all,paste0(tf,"/3_GO",Projectno,".csv"))}
+
+DT::datatable(go_all)
+```
+
+```{r,eval=F}
+go_all$direction<-"Up"
+go_all$direction[which(go_all$P.Down<0.05)]<-"Down"
+go_all$direction[which(go_all$P.Down<0.05&go_all$P.Up<0.05)]<-"Both"
+go_all$Gene_ratio<-0
+go_all$Gene_ratio[which(go_all$P.Down<0.05)]<-go_all$Down[which(go_all$P.Down<0.05)]/go_all$N[which(go_all$P.Down<0.05)]
+go_all$Gene_ratio[which(go_all$P.Up<0.05)]<-go_all$Up[which(go_all$P.Up<0.05)]/go_all$N[which(go_all$P.Up<0.05)]
+go_all$P<-apply(go_all[,which(names(go_all)%in%c("P.Up","P.Down"))],1,min)
+go_all<-arrange(go_all,P)
+go_all$Term<-factor(go_all$Term,levels=unique(go_all$Term))
+```
+
+
+```{r,eval=F}
+# 筛选 BP 类 GO term，假设 go_all 是完整表格
+go_bp <- go_all %>%
+  filter(Ont == "BP", P < 0.05) %>%
+  mutate(
+    Group = Comparison,                            # x轴分组
+    logP = -log10(P),
+    direction_shape = ifelse(direction == "Up", "↑", "↓")  # 形状用箭头表示
+  )
+
+# 每组挑前10个term（按P值排序）
+go_top <- go_bp %>%
+  group_by(Group, direction) %>%
+  arrange(P) %>%
+  slice_head(n = 10) %>%
+  ungroup()
+
+# 显示图形
+ggplot(go_top, aes(
+  x = Group,
+  y = reorder(Term, Gene_ratio),
+  size = Gene_ratio,
+  fill = logP,
+  shape = direction_shape
+)) +
+  geom_point(color = "black") +  # 实心图形加黑边
+  scale_size_continuous(name = "Gene Ratio", range = c(2, 7)) +
+  scale_fill_gradient(low = "skyblue", high = "red", name = "-log10(P)") +
+  scale_shape_manual(
+    values = c("↑" = 24, "↓" = 25),
+    name = "Direction"
+  ) +
+  labs(
+    x = "Comparison",
+    y = "GO Biological Process",
+    title = "GO BP Enrichment by Comparison and Regulation Direction"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    axis.text.y = element_text(size = 9),
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    legend.position = "right"
+  )
+
+```
+
+
+### KEGG
+```{r,eval=T}
+kegg_all<-data.frame()
+for(i in 1:ncol(contrast)){
+  kegg_res<-kegga(fit_cont,FDR=0.05,species = "Hs",geneid=fit_cont$genes$EntrezID,coef=colnames(contrast)[i])
+  if(nrow(kegg_res)<1){next}
+  kegg_res$Comparison=colnames(contrast)[i]
+  kegg_all<-rbind(kegg_all,kegg_res)
+}
+kegg_all$project<-Projectno
+kegg_all<-subset(kegg_all,P.Up<0.05|P.Down<0.05)
+
+if(output=="T"){write.csv(kegg_all,paste0(tf,"/3_KEGG",Projectno,".csv"))}
+
+DT::datatable(kegg_all)
+```
+
+
+```{r,eval=F}
+kegg_all<-subset(kegg_all,P.Up<0.05|P.Down<0.05)
+kegg_all$direction<-"Up"
+kegg_all$direction[which(kegg_all$P.Down<0.05)]<-"Down"
+kegg_all$direction[which(kegg_all$P.Down<0.05&kegg_all$P.Up<0.05)]<-"Both"
+kegg_all$Gene_ratio<-0
+kegg_all$Gene_ratio[which(kegg_all$P.Down<0.05)]<-kegg_all$Down[which(kegg_all$P.Down<0.05)]/kegg_all$N[which(kegg_all$P.Down<0.05)]
+kegg_all$Gene_ratio[which(kegg_all$P.Up<0.05)]<-kegg_all$Up[which(kegg_all$P.Up<0.05)]/kegg_all$N[which(kegg_all$P.Up<0.05)]
+kegg_all$P<-apply(kegg_all[,which(names(kegg_all)%in%c("P.Up","P.Down"))],1,min)
+kegg_all<-arrange(kegg_all,P)
+kegg_all$Pathway<-factor(kegg_all$Pathway,levels=unique(kegg_all$Pathway))
+```
+
+
+```{r,eval=F}
+# 处理数据
+kegg_plot <- kegg_all %>%
+  filter(P < 0.05) %>%
+  mutate(
+    logP = -log10(P),
+    Group = Comparison,
+    direction_shape = ifelse(direction == "Up", "↑", "↓")
+  )
+
+# 每组保留前10个通路（可调）
+top_kegg <- kegg_plot %>%
+  group_by(Group, direction) %>%
+  arrange(P) %>%
+  slice_head(n = 10) %>%
+  ungroup()
+
+# 画图
+ggplot(top_kegg, aes(
+  x = Group,
+  y = reorder(Pathway, Gene_ratio),
+  size = Gene_ratio,
+  fill = logP,
+  shape = direction_shape
+)) +
+  geom_point(color = "black") +
+  scale_size_continuous(name = "Gene Ratio", range = c(2, 7)) +
+  scale_fill_gradient(low = "skyblue", high = "red", name = "-log10(P)") +
+  scale_shape_manual(values = c("↑" = 24, "↓" = 25), name = "Direction") +
+  labs(
+    x = "Comparison",
+    y = "KEGG Pathway",
+    title = "KEGG Pathway Enrichment"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    axis.text.y = element_text(size = 8),
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    legend.position = "right"
+  )
+
+```
+
+
+
+# 2. Scoring samples
+## Target gene vs signature
+```{r,eval=T}
+if (any(rownames(exp) == "TNF")) {
+rownames(exp)[grep("^TNF$",rownames(exp))]
+tab<-data.frame(TNFexp=as.numeric(exp[which(rownames(exp)%in%c("TNF","TNFA","TNLG1F","TNFSF2")),]),Score=scoredf$TotalScore,Group=meta$group)
+ggplot(tab,aes(x=TNFexp,y=Score,color=Group))+
+  geom_point()+
+  theme_classic()  
+}
+```
+
+# 3. Score Assignment and Visualization
+This section calculates patient-wise changes in TNF-related signature scores and visualizes them using violin and box plots.
+```{r}
+#http://www.sthda.com/english/articles/24-ggpubr-publication-ready-plots/
+samples$time <- as.factor(samples$time)
+```
+
+## 3.1 Violin Plots of TNF Scores
+```{r}
+signame="Combinedsig"
+group_color_time<-c("#ffbb88", "#88bbff")
+```
+
+### 1️⃣ TNF score by time in RA patients
+```{r}
+ggplot(samples, aes(x = time, y = tnfscore)) +
+  geom_violin(aes(fill = time), trim = FALSE) +
+  geom_boxplot(width = 0.1, fill = "white") +
+  labs(x = "Time point", y = "TNF score") +
+  theme_classic() +
+  scale_fill_manual(values = group_color_time)
+
+if (output == "T") {
+  graph2ppt(file = paste0(ff, "/2group_",Projectno,"_", signame, ".pptx"), width = 4, height = 3)
+}
+```
+
+### 2️⃣ TNF score by treatment group
+```{r}
+ggplot(samples,aes(x=group1,y=tnfscore))+
+  geom_violin(aes(fill = time), trim = FALSE) + 
+  geom_boxplot(width=0.1, fill="white")+
+  labs(title="TNF score",x="Treat", y = "Score")+
+  theme_classic()+
+  scale_fill_manual(values=rep(group_color_time,2))+
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1))
+if(output=="T"){
+  graph2ppt(file=paste0(ff,"/Treatment_",Projectno,"_",signame,".pptx"),width=5,height=4)}
+```
+
+### 4️⃣ TNF score difference (after – before) at 3 months
+
+```{r}
+library(dplyr)
+
+# 初始化差值列
+samples$patientdiff <- NA
+
+# 分别提取时间点
+s1 <- subset(samples, time == " MONTH 3")
+s2 <- subset(samples, time == " BASELINE")
+
+# 计算每位患者的差值（Baseline - Month3）
+for (p in unique(samples$patient)) {
+  idx1 <- which(s1$patient == p)
+  idx2 <- which(s2$patient == p)
+  if (length(idx1) > 0 & length(idx2) > 0) {
+    s01 <- s1$tnfscore[idx1]
+    s02 <- s2$tnfscore[idx2]
+    diff_val <- s01 - s02
+    samples$patientdiff[samples$time == " MONTH 3" & samples$patient == p] <- diff_val
+  }
+}
+
+# 只保留Month3数据（因为差值填在这行）
+samples_plot <- subset(samples, time == " MONTH 3" & !is.na(patientdiff))
+
+# 画图
+ggplot(samples_plot, aes(x = group, y = patientdiff)) +
+  geom_violin(aes(fill = group), trim = FALSE, color = NA, alpha = 0.7) +
+  geom_boxplot(width = 0.1, fill = "white", outlier.shape = NA) +
+  geom_jitter(width = 0.1, size = 1, alpha = 0.7) +  # 添加散点
+  labs(title = "TNF score diff (Month 3 - Baseline)",
+       x = "Response group", y = "Score difference") +
+  theme_classic(base_size = 14) +
+  scale_fill_manual(values = c(" None" = "#88bbff", " Good" = "#ff8888")) +
+  theme(axis.text.x = element_text(angle = 0, hjust = 1))
+
+
+if (output == "T") {
+  graph2ppt(file = paste0(ff, "/Scorediff",Projectno,"_", signame, ".pptx"), width = 4.5, height = 4)
+}
+```
+
+
+## 3.2 Statistical Analysis: TNF Score
+✅ Paired t-tests Between Time Points (All RA Patients)
+```{r}
+# 统计每个 patient 出现的次数
+patient_counts <- table(samples$patient)
+
+# 筛选出恰好出现两次的 patient ID
+patients_twice <- names(patient_counts[patient_counts == 2])
+
+# 筛选 samples 表中对应这些 patient 的行
+samples_twice <- samples[samples$patient %in% patients_twice, ]
+
+# Compare TNF score at 0 and 3 months in RA patients (excluding healthy)
+s1 <- samples_twice$tnfscore[samples_twice$time == t0 ]
+s2 <- samples_twice$tnfscore[samples_twice$time == t1 ]
+
+cat("\nP-value (RA patients, 0 vs 3 months):", t.test(s1, s2, paired = TRUE)$p.value)
+```
+
+🔬 Paired t-tests Within Response Groups
+```{r}
+# GOOD response
+s3 <- samples_twice$tnfscore[samples_twice$group == " Good" & samples_twice$time == t0]
+s4 <- samples_twice$tnfscore[samples_twice$group == " Good" & samples_twice$time == t1]
+
+# No reponse
+s5 <- samples_twice$tnfscore[samples_twice$group == " None" & samples_twice$time == t0]
+s6 <- samples_twice$tnfscore[samples_twice$group == " None" & samples_twice$time == t1]
+
+cat("\nP (Good response 0 vs 3 months):", t.test(s3, s4, paired = TRUE)$p.value,
+    "\nP (No response 0 vs 3 months):", t.test(s5, s6, paired = TRUE)$p.value)
+```
+
+
+🔍 T-tests on Score Differences Between Groups
+```{r}
+# Score change (3m - 0m) per treatment
+d2 <- s4 - s3  # goood
+d3 <- s6 - s5  # no
+
+# Summary stats
+avgs <- sapply(list( s3, s4, s5, s6), mean, na.rm = TRUE)
+meds <- sapply(list(s3, s4, s5, s6), median, na.rm = TRUE)
+
+avgd <- sapply(list(d2, d3), mean, na.rm = TRUE)
+medd <- sapply(list( d2, d3), median, na.rm = TRUE)
+
+cat("\nP (Δ score: Good vs No):", t.test(d2, d3)$p.value,
+    "\nMeans of groups:", avgs,
+    "\nMedians of groups:", meds,
+    "\nMeans of Δ:", avgd,
+    "\nMedians of Δ:", medd)
+```
+
+## 3.3 Violin Plots: RA Score
+```{r}
+# RA score by time
+ggplot(samples, aes(x = time, y = rascore)) +
+  geom_violin(aes(fill = time), trim = FALSE) + 
+  geom_boxplot(width = 0.1, fill = "white") +
+  labs(x = "Time point", y = "RA score") +
+  theme_classic() +
+  scale_fill_manual(values = c("lightskyblue1", "steelblue1"))
+
+if (output == "T") {
+  graph2ppt(file = paste0(ff, "/2group_RA_score.pptx"), width = 4, height = 3)
+}
+
+# RA score by treatment group
+ggplot(samples, aes(x = group1, y = rascore)) +
+  geom_violin(aes(fill = time), trim = FALSE) + 
+  geom_boxplot(width = 0.1, fill = "white") +
+  labs(title = "RA score", x = "Treatment", y = "Score") +
+  theme_classic() +
+  scale_fill_manual(values = rep(c("lightskyblue1", "steelblue1"), 3)) +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1))
+```
+
+### Hypoxia score
+```{r}
+# hypoxia score by time
+ggplot(samples, aes(x = time, y = hypoxia.score)) +
+  geom_violin(aes(fill = time), trim = FALSE) + 
+  geom_boxplot(width = 0.1, fill = "white") +
+  labs(x = "Time point", y = "Hypoxia score") +
+  theme_classic() +
+  scale_fill_manual(values = c("#F4C2C2", "#B06C72"))
+
+
+# RA score by treatment group
+ggplot(samples, aes(x = group1, y = hypoxia.score)) +
+  geom_violin(aes(fill = time), trim = FALSE) + 
+  geom_boxplot(width = 0.1, fill = "white") +
+  labs(title = "Hypoxia score", x = "Treatment", y = "Hypoxia Score") +
+  theme_classic() +
+  scale_fill_manual(values = rep(c("#F4C2C2", "#B06C72"), 3)) +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1))
+
+```
+
+
+```{r,eval=T}
+l<-unique(samples$group1)
+statab<-data.frame(matrix(nrow=length(l),ncol=1))
+rownames(statab)<-l
+names(statab)<-"Mean score"
+for(i in 1:length(l)){
+  a<-samples$patientdiff[which(samples$group1==l[i])]
+  statab[i,1]=mean(a,na.rm=T)
+}
+```
+
+
+# 4. Regression Modelling
+### Correlation check
+```{r,eval=T}
+#name_num<-group_name_list[group_name_list_type=="numeric"]
+name_num<-c("tnfscore","rascore")
+name_cat<-group_name_list[group_name_list_type=="factor"]
+
+cor_tab<-as.matrix(samples[,name_num])
+cor_tab<-apply(cor_tab,2,as.numeric)
+cor_matrix <- cor(cor_tab, method = "pearson",use="pairwise.complete.obs")  
+
+my_col <- colorRampPalette(c("steelblue","white", "coral"))(200)
+library(corrplot)
+corrplot(cor_matrix, method = "color", type = "upper", tl.col = "black", tl.srt = 45, col = my_col,)
+```
+
+
+```{r,eval=T}
+# https://machinelearningmastery.com/feature-selection-with-the-caret-r-package/
+t1<-subset(samples,time==t0)
+
+model_data <- t1[,names(t1)%in%c("group",name_num)]
+model_data$group<-as.factor(model_data$group)
+model_data[,c(2:ncol(model_data))] <- apply(model_data[,-1],2,as.numeric)
+model_data1 <- model_data[complete.cases(model_data),] #keep rows
+
+# ensure the results are repeatable
+set.seed(17)
+# load the library
+library(caret)
+# find attributes that are highly corrected (ideally >0.75)
+highlyCorrelated <- findCorrelation(cor_matrix, cutoff=0.75)
+# print indexes of highly correlated attributes
+print(highlyCorrelated)
+
+## feature importance
+# prepare training scheme
+control <- trainControl(method="repeatedcv", number=10, repeats=3)
+# train the model
+model <- train(group~., data=model_data1 , method="lvq", preProcess="scale", trControl=control)
+# estimate variable importance
+importance <- varImp(model, scale=FALSE)
+# summarize importance
+print(importance)
+# plot importance
+plot(importance)
+
+set.seed(17)
+# Feature selection
+# define the control using a random forest selection function
+control <- rfeControl(functions=rfFuncs, method="cv", number=10)
+# run the RFE algorithm
+results <- rfe(model_data1[,-1],model_data1$group, sizes=c(1:(ncol(model_data1)-1)), rfeControl=control)
+# summarize the results
+print(results)
+# list the chosen features
+predictors(results)
+# plot the results
+plot(results, type=c("g", "o"))
+```
+
+
+# 5. Cell type deconvolution-CIBERSORT
+```{r,eval=F}
+# 安装依赖
+# install.packages("devtools")
+# devtools::install_github("Moonerss/CIBERSORT")
+
+library(CIBERSORT)
+
+# 生成非 log CPM
+expr <- cpm(count_filtered, log = F)
+
+# 将 rownames 移到第一列，并命名为 "Gene symbol"
+expr_out <- cbind(`Gene symbol` = rownames(expr), expr)
+
+# write.table(expr_out,
+#             file = paste0(tf, "/CPM_for_CIBERSORT_",Projectno,".txt"),
+#             sep = "\t",
+#             row.names = FALSE,
+#             quote = FALSE)
+
+sig_matrix <- system.file("extdata", "LM22.txt", package = "CIBERSORT")
+mixture_file <- paste0(tf, "/CPM_for_CIBERSORT_",Projectno,".txt")
+results <- cibersort(sig_matrix, mixture_file, perm=1000, QN=FALSE)   # permutation takes time
+
+# 查看结果
+head(results)
+if(output=="T"){write.csv(results,file=paste0(tf,"/CIBERSORT_result_",Projectno,".csv"))}
+```
+
+
+## Visualize 
+```{r}
+  tab<-read.csv(file=paste0(tf,"/CIBERSORT_result_",Projectno,".csv"))
+```
+
+### Cell-TNF score
+```{r,eval=F}
+  name<-"CIBERSORT"
+  dir.create(file.path(ff,"CIBERSORT"),showWarnings = F)
+  
+  for(j in 2:(ncol(tab)-3)){
+    d<-names(tab)[j] # name of cell type
+
+    a<-samples
+    a$score2<-unlist(tab[,j]) #cell scoring
+    a$score<-a$tnfscore
+    
+  ggplot(a,aes(x=score,y=score2,color=group))+
+  geom_point(alpha=1)+
+  scale_colour_manual(values=c("coral", "palegreen"))+
+  labs(y=paste(name,d,sep="_"),x="TNF score")+
+  theme_classic()
+  
+if(output=="T"){ggsave(paste0(ff,"/CIBERSORT/",d,"_response.jpeg"), width = 8, height = 6)}
+  }
+```
+
+
+先去除统计列，只保留细胞比例
+```{r}
+library(tidyverse)
+
+# 假设 results 是数据框
+# 统计列名称通常是 P.value、Correlation、RMSE
+stat_cols <- c("P.value", "Correlation", "RMSE")
+cell_fraction <- tab %>%
+  dplyr::select(-all_of(stat_cols)) %>%
+  dplyr::select(where(~ !all(. == 0)))  # 去除所有值都是0的列
+
+
+# 查看数据
+head(cell_fraction)
+
+# 假设 samples_info 是样本表，有 SampleID 和 group、tnfscore
+sample_col<-c("sample","group","time","tnfscore","rascore")
+
+names(cell_fraction)[1]<-"sample"  # 如果没有，补上样本名
+samples_info<-samples[,names(samples)%in%sample_col]
+
+# 合并样本信息
+merged_df <- left_join(cell_fraction, samples_info, by = "sample")
+
+library(reshape2)
+
+# 转长格式
+long_df <- melt(merged_df, id.vars =c(sample_col),
+                variable.name = "CellType", value.name = "Fraction")
+```
+
+
+绘制不同组之间细胞组成的差异
+### Boxplot - all
+```{r}
+library(ggpubr)
+
+ggplot(long_df, aes(x = group, y = Fraction, fill = group)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.2, alpha = 0.5, shape = 21, color = "black", size = 1) +
+  stat_compare_means(method = "wilcox.test", label = "p.signif") +  # 添加p星号
+  facet_wrap(~ CellType, scales = "free_y", nrow = 4) +
+  scale_fill_brewer(palette = "Pastel1") +
+  labs(title = "Immune Cell Fractions by Group",
+       y = "Cell fraction", x = "Group") +
+  theme_bw() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    strip.text = element_text(size = 10),
+    legend.position = "none"
+  )
+if (output == "T") {
+  # graph2ppt(file = paste0(ff,"/5_CellinGroup.pptx"), width = 11, height = 8)
+}
+
+```
+
+
+
+### Stacked plot
+多细胞类型堆积柱状图（Stacked barplot）
+```{r}
+ggplot(long_df, aes(x = sample, y = Fraction, fill = CellType)) +
+  geom_bar(stat = "identity") +
+  facet_wrap(~ group, scales = "free_x") +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1)) +
+  labs(title = "Immune Cell Composition by Sample and Group")
+
+if (output == "T") {
+  graph2ppt(file = paste0(ff,"/5_CellinSample.pptx"), width = 8, height = 6)
+}
+```
+
+
+
+### Correltion - TNF
+计算细胞比例与 TNFscore 的相关性
+```{r}
+library(corrr)  # 也可以用 base cor()
+
+# 选取细胞比例列
+cell_cols <- setdiff(colnames(cell_fraction), "sample")
+
+cors <- as.data.frame(t(sapply(cell_cols, function(cell) {
+  cor.test(merged_df[[cell]], merged_df$tnfscore, method = "pearson")
+})))
+
+# 提取相关系数和p值
+cor_results <- data.frame(
+  CellType = cell_cols,
+  Correlation = as.numeric(cors$estimate),
+  P.value = as.numeric(cors$p.value)
+)
+
+# 查看显著相关的
+cor_results %>% filter(P.value < 0.05) %>% arrange(desc(abs(Correlation)))
+
+if(output=="T"){write.csv(cor_results,file = paste0(tf,"/5_Cell_TNF_Pval",Projectno,".csv"))}
+```
+
+
+
+### Boxplot - group
+每组 group 内，比较治疗前后（t0 vs t1）的细胞比例变化
+```{r}
+library(ggpubr)
+library(dplyr)
+
+# 提取每个 celltype 的最大值作为参考线
+y_max_table <- long_df %>%
+  group_by(CellType) %>%
+  summarise(label.y = max(Fraction, na.rm = TRUE) + 0.05, .groups = "drop")
+
+# 拆分 group 做时间点内比较（配对或非配对都行）
+for (grp in unique(long_df$group)) {
+  sub_df <- filter(long_df, group == grp) %>%
+    left_join(y_max_table, by = "CellType")
+  
+  p <- ggplot(sub_df, aes(x = time, y = Fraction, fill = time)) +
+    geom_boxplot(outlier.shape = NA) +
+    geom_jitter(width = 0.2, alpha = 0.5) +
+    #stat_compare_means(method = "wilcox.test", label = "p.signif", aes(label.y = label.y-0.05)) +  #significance
+    facet_wrap(~ CellType, scales = "free_y", ncol = 4) +
+    scale_fill_brewer(palette = "Pastel1") +
+    labs(title = paste("Cell fractions before/after treatment (Group:", grp, ")"),
+         y = "Cell fraction", x = "Time") +
+    theme_bw() +
+    theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+  print(p)
+  
+  if (output == "T") {
+  graph2ppt(file = paste0(ff,"/5_CellinResponse_",grp,".pptx"), width = 9, height = 8)
+}
+}
+```
+### NLR
+Neutrophil 和 Lymphocyte 的比例 & NLR（中性粒细胞/淋巴细胞）
+```{r}
+# 提取 neutrophil 和 lymphocyte 数据
+neutro_lympho <- long_df %>%
+  filter(CellType %in% c("Neutrophils","Monocytes","NK.cells.activated", "T.cells.CD8", "T.cells.CD4.naive", "B.cells.memory")) %>%
+  pivot_wider(names_from = CellType, values_from = Fraction) %>%
+  mutate(
+    lymphocyte = rowSums(across(matches("^T\\.|^B\\.")), na.rm = TRUE),
+    NLR = Neutrophils / lymphocyte
+  )
+```
+
+```{r}
+ggplot(neutro_lympho, aes(x = time, y = NLR, fill = time)) +
+  geom_boxplot() +
+  geom_jitter(width = 0.2, alpha = 0.5) +
+  stat_compare_means(method = "wilcox.test", label = "p.signif") +
+  facet_wrap(~ group) +
+    scale_fill_brewer(palette = "Pastel1") +
+  theme_bw() +
+  labs(title = "Neutrophil-to-Lymphocyte Ratio (NLR)",
+       y = "NLR", x = "Time")
+
+```
+
+### Wilcox test
+```{r,eval=F}
+celltype_pvals <- long_df %>%
+  group_by(group, CellType) %>%
+  summarise(
+    p = tryCatch(wilcox.test(Fraction ~ time)$p.value, error = function(e) NA),
+    mean_t0 = mean(Fraction[time == t0], na.rm = TRUE),
+    mean_t1 = mean(Fraction[time == t1], na.rm = TRUE),
+    direction = case_when(
+      mean_t1 > mean_t0 ~ "↑",
+      mean_t1 < mean_t0 ~ "↓",
+      TRUE ~ "="
+    ),
+    .groups = "drop"
+  ) %>%
+  arrange(group, p)
+
+
+celltype_pvals
+
+if(output=="T"){write.csv(celltype_pvals,paste0(tf,"/5_Celltype_wilcox",Projectno,".csv"))}
+```
+
+# 6. Test current signature
+```{r}
+library(dplyr)
+library(ggplot2)
+library(pROC)
+library(gridExtra)
+
+# 1. 过滤 signature 基因
+paper.sig <- read.csv(paste0(wd,"/../RA_RNA_biomarker.csv"))
+paper.sig.filter <- paper.sig %>%
+  filter(feature_type %in% c("rna", "protein"))
+
+paper.sig.overlap <- intersect(rownames(logCPM), paper.sig.filter$feature)
+
+paper.sig.filter <- paper.sig.filter %>%
+  filter(feature %in% paper.sig.overlap)
+
+paper.sig.filter[paper.sig.filter == ""] <- NA
+
+# 2. 只保留 Baseline 时间点的样本，且分组只要 "None" 和 "Good"
+samples.bl <- samples %>%
+  filter(time == " BASELINE", group %in% c(" None", " Good"))
+
+# 3. signature基因列表
+sig_genes <- paper.sig.filter$feature
+
+# 4. 提取表达矩阵
+sig_expr <- logCPM[sig_genes, , drop = FALSE]
+
+# 5. 只保留 samples.bl 里的样本
+sig_expr <- sig_expr[, match(samples.bl$sample, colnames(sig_expr))]
+
+# 6. 确认列名匹配
+stopifnot(all(colnames(sig_expr) == samples.bl$sample))
+
+# 7. 转置表达矩阵，样本为行，基因为列
+sig_expr_t <- t(sig_expr)
+
+# 8. 合并表达和分组信息
+df <- data.frame(group = samples.bl$group, sig_expr_t)
+
+# 9. 创建二分类变量（None=0, Good=1）
+df$group_binary <- ifelse(df$group == " Good", 1, 0)
+```
+
+## ROC
+```{r}
+# --- 这里你可以继续做回归分析、AUC计算等---
+
+# 示例：计算每个基因的AUC
+auc_results <- lapply(colnames(sig_expr_t), function(gene) {
+  expr <- df[[gene]]
+  roc_result <- tryCatch({
+    roc_obj <- roc(df$group_binary, expr, quiet = TRUE)
+    data.frame(
+      gene = gene,
+      AUC = as.numeric(roc_obj$auc),
+      direction_auc = ifelse(roc_obj$auc > 0.5, "Up", "Down")
+    )
+  }, error = function(e) {
+    data.frame(gene = gene, AUC = NA, direction_auc = NA)
+  })
+  return(roc_result)
+})
+auc_df <- do.call(rbind, auc_results)
+
+# 你可以后续将 auc_df 与其他结果合并
+# 例如res_df <- left_join(res_df, auc_df, by = "gene")
+```
+
+
+```{r}
+# 画ROC图示例
+par(mfrow = c(3, 3))
+for (gene in colnames(sig_expr_t)) {
+  expr <- df[[gene]]
+  tryCatch({
+    roc_obj <- roc(df$group_binary, expr, quiet = TRUE)
+    plot(roc_obj, main = paste0("ROC: ", gene, "\nAUC = ", round(auc(roc_obj), 3)))
+  }, error = function(e) {
+    message(paste("Error in gene:", gene, "-", e$message))
+  })
+}
+
+```
+```{r}
+library(dplyr)
+
+# 从 paper.sig.filter 提取基因方向列，改名方便合并
+paper_direction <- paper.sig.filter %>%
+  dplyr::select(feature, Direction_GRvsNR) %>%
+  rename(gene = feature, direction_paper = Direction_GRvsNR)
+
+# 合并
+auc_df2 <- left_join(auc_df, paper_direction, by = "gene")
+
+# 转因子并处理缺失
+auc_df2$direction_paper <- factor(auc_df2$direction_paper, levels = c("Down", "Up"))
+auc_df2$direction_auc <- factor(auc_df2$direction_auc, levels = c("Down", "Up"))
+
+# write.csv(auc_df2,paste0(tf,"/6_AUC_",Projectno,".csv"))
+```
+
+
+```{r}
+library(ggplot2)
+
+ggplot(auc_df2, aes(x = direction_paper, y = direction_auc)) +
+  geom_jitter(aes(size = AUC, color = AUC), width = 0.2, height = 0.2, alpha = 0.9) +
+  geom_text(
+    data = subset(auc_df2, AUC >= 0.8),
+    aes(label = round(AUC, 3)),
+    vjust = -1.2,
+    size = 3,
+    color = "black"
+  ) +
+  scale_color_gradientn(
+    colors = c("yellow", "orange", "red"),
+    limits = c(0.5, 1),
+    oob = scales::squish
+  ) +
+  scale_size_continuous(range = c(3, 7)) +
+  labs(
+    title = "Direction comparison: Paper vs AUC-based",
+    x = "Direction in Paper",
+    y = "Direction from AUC",
+    size = "AUC",
+    color = "AUC"
+  ) +
+  theme_minimal()
+```
+
+## IFN
+```{r}
+type1_ifn_genes <- c(
+  "IFNA1", "IFNA2", "IFNA5", "IFNB1",          # Type I IFNs
+  "IFNAR1", "IFNAR2",                         # IFN受体
+  "STAT1", "STAT2", "IRF9",                   # 下游信号转导
+  "ISG15", "MX1", "OAS1", "OAS2", "OAS3",     # 核心ISGs
+  "IFIT1", "IFIT2", "IFIT3",                   # IFN诱导蛋白
+  "RSAD2", "CXCL10",                           # 抗病毒相关
+  "IFI44", "IFI44L", "IFI6",                    # 免疫调节相关
+  "GBP1", "GBP2", "TRIM21"                      # 免疫调节相关
+)
+
+rankData <- singscore::rankGenes(logCPM) 
+score.ifn <- simpleScore(rankData, upSet = type1_ifn_genes)$TotalScore[match(rownames(sig_expr_t),samples$sample)]
+```
+
+```{r}
+library(ggplot2)
+
+# 1. 准备数据框
+df_ifn <- data.frame(
+  sample = rownames(sig_expr_t),
+  IFN_score = score.ifn,
+  group = samples$group[match(rownames(sig_expr_t), samples$sample)]
+)
+
+# 2. 只保留Good和None组，去掉NA
+df_ifn <- df_ifn[!is.na(df_ifn$group) & df_ifn$group %in% c(" Good", " None"), ]
+
+# 3. 绘图箱线图
+p <- ggplot(df_ifn, aes(x = group, y = IFN_score, fill = group)) +
+  geom_boxplot(alpha = 0.7) +
+  geom_jitter(width = 0.2, size = 1, alpha = 0.8) +
+  theme_minimal() +
+  labs(title = "Type I IFN score by group", x = "Group", y = "IFN Score") +
+  theme(legend.position = "none")
+
+print(p)
+
+# 4. 统计检验（Wilcoxon秩和检验）
+wilcox_res <- wilcox.test(IFN_score ~ group, data = df_ifn)
+print(wilcox_res)
+
+```
+

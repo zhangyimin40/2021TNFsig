@@ -1,0 +1,1159 @@
+---
+title: "3 Application - RA dataset 4 PBMC"
+output:
+  html_document:
+    theme: flatly
+    code_folding: "hide"    # 代码默认折叠，方便查看和隐藏
+    toc: yes
+    toc_float:
+      collapsed: true
+---
+
+```{r setup, include=FALSE}
+library(ggplot2)
+library(knitr)
+
+knitr::opts_chunk$set(
+  message = FALSE,
+  warning = FALSE,
+  echo = TRUE,
+  results = 'markup',
+  fig.width = 7,        # 图宽
+  fig.height = 5,       # 图高
+  fig.align = 'center', # 图居中
+  fig.retina = 2        # 高清分辨率，图更清晰
+)
+
+# 设置ggplot2的主题，使图形更美观
+theme_set(theme_minimal(base_size = 14) + 
+          theme(
+            panel.grid.major = element_line(color = "grey85"),
+            panel.grid.minor = element_blank(),
+            axis.title = element_text(face = "bold"),
+            plot.title = element_text(hjust = 0.5, face = "bold")
+          ))
+```
+
+
+📘 Workflow Introduction: RA Dataset Analysis (RA3 Project)
+
+This analysis aims to evaluate the dynamic changes in inflammatory signaling and clinical disease activity in rheumatoid arthritis (RA) patients before and after treatment using TNF-associated molecular signatures. Specifically, we analyze two scoring systems:
+
+TNF Score: A composite molecular score based on TNF-related gene expression signatures.
+
+https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE138746
+
+Data : RNA-sequencing of RA patients initiating anti-TNF therapy
+
+Summary:
+From the BiOCURA observational cohort, 80 RA patients treated with adalimumab (ADA, n=38) or etanercept (ETN, n=42) were selected, with at least 6 months of follow-up. PBMCs were isolated from blood collected before treatment, followed by RNA-sequencing to profile genome-wide gene expression. CD14⁺ monocytes and CD4⁺ T cells were also sorted from PBMCs for cell-type-specific RNA-seq to explore anti-TNF response differences. Treatment response was assessed after 6 months using EULAR criteria.
+
+ADA and ETN responders showed distinct transcriptional and epigenetic profiles, especially in CD4⁺ T cells. TNF signaling was enriched in ADA responders. ETN responders showed strong hypermethylation patterns. Predictive models achieved up to ~88% accuracy and were validated in a follow-up study.
+Conclusion: Molecular signatures can accurately predict response to ADA and ETN prior to treatment, supporting a personalized approach to anti-TNF therapy in RA.
+
+# Load packages
+```{r include=FALSE}
+# Define main working directory path
+path <- "W:/2022Meta" 
+# path <- "/home/users/allstaff/zhang.yim/2022Meta"
+# path <- "/Users/yumi/Downloads/2022Meta"
+
+Projectno <- "RA4_PBMC"
+folder_name<-"4-RA"
+cell.type<-"PBMC"
+
+# Define subdirectories
+wd  <- file.path(path, "Data", "patient", folder_name)         # Data directory
+ff  <- file.path(path, "Figure", "application", folder_name,Projectno  )   # Figure output directory
+tf  <- file.path(path, "Table", "application", folder_name )    # Table output directory
+
+# Create directories if they don't exist
+dir.create(wd, showWarnings = FALSE, recursive = TRUE)
+dir.create(ff, showWarnings = FALSE, recursive = TRUE)
+dir.create(tf, showWarnings = FALSE, recursive = TRUE)
+
+# Output switch: "T" for export, "F" for no export
+output <- "F"
+
+# Load required packages
+required_packages <- c("singscore", "ggplot2", "export", "msigdbr", "limma", "edgeR", "palettetown","tidyverse","ggpubr")
+# BiocManager::install(required_packages)
+
+# Load packages
+invisible(lapply(required_packages, library, character.only = TRUE))
+```
+
+```{r,eval=T}
+# 列出所有 .gz 文件的完整路径
+# gz_files <- list.files(wd, pattern = "\\.gz$", full.names = TRUE)
+# 
+# # 批量解压
+# for (f in gz_files) {
+#   R.utils::gunzip(f, remove = FALSE, overwrite = TRUE)
+# }
+```
+
+```{r,eval=T}
+# 读取数据
+# meta_raw <- read.csv(paste0(wd, "/Sample_info.csv"), header = TRUE, check.names = FALSE)
+# 
+# meta_raw [,-1] <- lapply(meta_raw [,-1], function(col) {
+#   sub(".*?:\\s*", "", col)
+# })
+# 
+# write.csv(meta_raw,paste0(wd,"/Sample_info.csv"),row.names = F)
+```
+
+
+
+# 1. RNA-seq data filtering and normalization
+## 1.1 Load raw counts
+🧬 Data Input and Sample Annotation
+This section reads in gene expression data and sample metadata, then prepares them for downstream analysis by organizing sample groupings.
+```{r}
+# Load RNA-seq count data
+count <- read.csv(paste0(wd, "/GSE138746_rawReadsData.csv"))
+
+# Extract gene names and assign as rownames
+gene <- count[, 1]              # First column contains gene identifiers
+count <- count[, -1]            # Remove gene column to leave numeric matrix
+rownames(count) <- make.names(gene, unique = TRUE)  # Ensure unique and syntactically valid row names
+count<-count[,grep(cell.type,names(count))]
+```
+
+
+```{r}
+# Load sample metadata
+samples <- read.csv(paste0(wd, "/Sample_info.csv"))
+samples$group<-factor(samples$response)
+samples <- samples %>%
+  filter(grepl(cell.type, sample)) %>%
+  mutate(patient = paste0("P", sub(".*_", "", sample)))
+```
+
+
+## 1.1 Gene annotation
+🧮 Creating DGEList Object and Calculating RPKM
+This step converts your raw counts into a DGEList object from the edgeR package, which facilitates downstream differential expression analysis. Then it calculates RPKM (Reads Per Kilobase Million) normalization for gene expression.
+```{r}
+load(file=paste0(path,"/Data/RNA/fcanno.RData"))
+```
+
+```{r gene-anno-table}
+rownames(count)<-make.names(fcanno$gene_name[match(rownames(count), sub("\\..*", "", fcanno$GeneID))],unique = T)
+
+# Create a DGEList object for edgeR analysis
+raw_count <- DGEList(
+  counts = count,
+  genes = fcanno[match(rownames(count), fcanno$gene_name), ],  # Annotate genes by matching gene names
+  group = samples$group,
+  samples = samples
+)
+
+
+# Rename columns to match sample names
+colnames(raw_count) <- samples$sample
+# Filter out genes with missing GeneID annotation
+raw_count <- raw_count[which(raw_count$genes$GeneID != "NA"), ]
+# Calculate RPKM normalized expression values
+RPKM <- rpkm(raw_count)
+# Set row names to gene IDs for clarity
+rownames(RPKM) <- raw_count$genes$GeneID
+# Summary of gene types in dataset
+table(raw_count$genes$gene_type)
+# Create a data frame with counts of each gene type
+gene_type <- as.data.frame(table(raw_count$genes$gene_type))
+names(gene_type) <- c("gene_type", "number")
+```
+
+### Define group and colors
+```{r}
+# Convert sample grouping variables to factors
+group <- as.factor(raw_count$samples$group)
+# Assign colors to 'group' factor levels using Tableau 10 palette
+group.col <- group
+levels(group.col) <- palette.colors(n = nlevels(group), palette = "Tableau 10")
+```
+
+## 1.2 Quality Control — Sample Gender Verification
+In this section, I perform quality control by verifying the gender of each sample based on the expression of the XIST gene. XIST is known to be highly expressed in female samples due to its role in X chromosome inactivation, whereas male samples typically show low or no expression. By plotting the XIST expression levels across all samples, we can visually confirm the reported gender and detect any potential sample mix-ups.
+
+After verification, to avoid gender-specific bias in downstream analyses, we remove the XIST gene and all genes located on the Y chromosome from the dataset.
+```{r sample-gender}
+# Find GeneID for XIST gene (a marker for X chromosome activity)
+xistid <- fcanno$GeneID[grep("XIST", fcanno$gene_name)]
+
+# Extract XIST expression (RPKM values) across all samples
+xist_counts <- as.numeric(RPKM[which(rownames(RPKM) == xistid), ])
+
+# Print XIST counts to console
+print(xist_counts)
+
+# Plot barplot of XIST expression by sample
+barplot(
+  xist_counts,
+  names.arg = samples$sample,
+  las = 2,                    # rotate sample names vertically
+  col = as.character(group.col), # use assigned group colors
+  cex.names = 0.7             # reduce font size for names
+)
+
+# Remove XIST gene from raw_count to avoid bias in downstream analyses
+raw_count <- raw_count[-which(raw_count$genes$gene_name == "XIST"), ]
+
+# Remove all genes on chromosome Y (assuming seqid holds chromosome info)
+raw_count <- raw_count[-which(raw_count$genes$seqid == "chrY"), ]
+```
+
+## 1.3 Gene Filtering and Expression Quality Control
+To improve the robustness and interpretability of downstream analyses, we first filter the dataset to retain only protein-coding genes, which are the most functionally relevant and well-annotated.
+
+Next, I apply an expression-level filter using the filterByExpr function to remove genes with consistently low or no expression across samples within groups. This step reduces noise from genes unlikely to contribute meaningful biological signals.
+
+Finally, I assess the proportion of zero counts (genes not expressed) in each sample and visualize it with a barplot. This helps identify samples with unusually high dropout rates that could indicate poor quality or technical issues.
+
+```{r filter-expression}
+# Keep only protein-coding genes
+raw_count <- raw_count[raw_count$genes$gene_type == "protein_coding", , keep.lib.sizes = FALSE]
+
+# Filter lowly expressed genes based on group-wise expression
+isexpr <- filterByExpr(raw_count, group = group,min.count=30)
+count_filtered <- raw_count[isexpr, , keep.lib.sizes = FALSE]
+
+# Show number of genes retained after filtering
+table(isexpr)
+
+# Calculate proportion of zero counts per sample
+zero_proportion <- apply(count_filtered$counts, 2, function(x) sum(x == 0) / length(x))
+
+# Barplot of zero count proportions, colored by group
+barplot(zero_proportion, 
+        names.arg = samples$sample, 
+        las = 2, 
+        col = as.character(group.col), 
+        cex.names = 0.7,
+        main = "Proportion of Zero Counts per Sample",
+        ylab = "Proportion of Zero Counts")
+
+zero_proportion[order(zero_proportion)]
+```
+
+
+
+## 1.4 TMM Normalization and Log-CPM Transformation
+To ensure expression values are comparable across samples, Trimmed Mean of M-values (TMM) normalization is applied. This adjusts for compositional differences between libraries. Then, expression values are log-transformed using log2-counts per million (logCPM) for downstream visualization and modeling.
+```{r }
+# Perform TMM normalization to adjust library sizes
+count_filtered <- calcNormFactors(count_filtered)
+
+# Check normalized sample information (includes norm.factors)
+head(count_filtered$samples)
+
+# Transform to log2-Counts Per Million (logCPM) for downstream use
+logCPM <- cpm(count_filtered, log = TRUE)
+```
+
+```{r,eval=T}
+logcpm <- cpm(raw_count, log = TRUE)
+plot(density(logcpm), main = "Density before filtering", xlab = "log2 CPM")
+logcpm <- cpm(count_filtered, log = TRUE)
+plot(density(logcpm), main = "Density after filtering", xlab = "log2 CPM")
+```
+
+### Lib.size
+```{r,eval=T}
+#plot library size
+barplot(count_filtered$samples$lib.size,
+ ylab="Library Size", names = colnames(count_filtered),
+ las=3, cex.names=0.6, cex.axis=0.8,col=as.character(group.col),
+ args.legend = list(x = "topright",cex = 0.7, bty = "n"))
+
+hist(count_filtered$samples$norm.factors,
+     main = "Histogram of TMM Normalization Factors",
+     xlab = "Normalization Factor",
+     col = "lightblue", border = "black")
+
+#calculate cpm to see density plot
+plotDensities(logCPM,legend = "topright")
+for(i in levels(group)){
+  plotDensities(logCPM[,group==i], legend = "topright", main=i)
+}
+#The samples are quite consistent within groups
+count_filtered$samples[,1:3]
+```
+
+### RLE plot
+```{r RLE,eval=T}
+library(EDASeq)
+plotRLE(raw_count$counts,col=as.character(group.col),las=2,main="Raw count")
+plotRLE(logCPM,col=as.character(group.col),las=2,main="LogCPM",ylim = c(-1, 1))
+```
+
+### Define group and colors
+```{r}
+load(paste0(wd,"/../../../signature/3signature_1.RData"))
+sig1=pr2$combine #>=14 freq
+rankData <- singscore::rankGenes(logCPM)
+scoredf <- simpleScore(rankData, upSet = sig1)
+
+feature<-read.csv(paste0(wd,"/../RAfeature.csv"),header = T)
+f2<-subset(feature,T.test.RA.HC._adj.P.Val<0.0005)
+f2$Name<-unlist(lapply(f2$Name,function(x){strsplit(x,":")[[1]][2]}))
+sig3<-unique(f2$Name[which(f2$T.test.RA.HC._t>0)]) #3325
+sig4<-unique(f2$Name[which(f2$T.test.RA.HC._t<0)]) #3127
+scoredf1 <- simpleScore(rankData, upSet = sig3,downSet = sig4)
+samples$tnfscore<-scoredf$TotalScore
+samples$rascore<-scoredf1$TotalScore
+```
+
+
+```{r}
+samples$lib.size<-as.numeric(count_filtered$samples$lib.size)
+samples$zero<-as.numeric(zero_proportion)
+
+lib.size<-count_filtered$samples$lib.size
+group1<-lib.size
+group.col1<- colorRampPalette(c("gold","deepskyblue" ))(length(group1))[rank(group1)]
+
+group4<-zero_proportion
+group.col4<- colorRampPalette(c("pink","blue" ))(length(group4))[rank(group4)]
+
+group_name_list <- c("group", "gender", "age","drug","height","alcoholpw",
+                     "weight", "RF", "CCP", "hemoglobinecount", "leucocytencount", "trombocytencount",
+                     "tnfscore", "rascore","lib.size","zero")
+
+group_name_list_type <- c("factor", "factor", "numeric","factor", "numeric", "factor", 
+                          "numeric","factor","factor", "numeric", "numeric", "numeric",
+                          "numeric", "numeric", "numeric","numeric")
+
+for(i in seq_along(group_name_list)){
+  varname <- group_name_list[i]
+  vartype <- group_name_list_type[i]
+  
+  if(vartype == "factor"){
+    samples[[varname]] <- factor(samples[[varname]])
+  } else if(vartype == "numeric"){
+    samples[[varname]] <- as.numeric(as.character(samples[[varname]]))
+  }
+}
+```
+
+
+## 1.5.MDS Plot: Sample Clustering by Group
+Multidimensional Scaling (MDS) plots help assess global expression pattern differences between samples. Each point represents a sample, and distance reflects overall expression dissimilarity.
+
+```{r,eval=T}
+# MDS colored by experimental group
+plotMDS(count_filtered,
+        col = as.character(group.col),
+        main = "MDS by Drug response")
+#blue- good response
+
+
+plotMDS(count_filtered,
+        col = as.character(group.col1),
+        main = "MDS by Library Size")
+
+plotMDS(count_filtered,
+        col = as.character(group.col4),
+        main = "MDS by Zero%")
+
+# Optional: Export plot to PowerPoint
+if (output == "T") {
+  graph2ppt(file = paste0(ff, "/1_MDS_", Projectno, ".ppt"),
+            width = 3,
+            height = 3)
+}
+```
+
+
+### PCA
+```{r PCA,eval=T}
+#https://bioconductor.org/packages/devel/bioc/vignettes/PCAtools/inst/doc/PCAtools.html
+
+library(PCAtools)
+library(ggrepel)
+
+# ---- Step 2: PCAtools 的 pairsplot 使用 ----
+# 准备 metadata
+rownames(samples) <- samples$sample  # 确保样本名一致
+
+# 用 PCAtools 做 PCA（自动做中心化/标准化）
+p <- pca(logCPM, metadata = samples)
+
+# 2. 绘制样本 PCA 图（用metadata某个分组变量着色）
+dev.new()
+  biplot(p, showLoadings = F,colby = 'group',
+         lab=NULL,
+    legendPosition = 'right',labSize = 2.8, pointSize = 4.5, sizeLoadingsNames = 5)
+
+    biplot(p, showLoadings = F,colby = 'tnfscore',lab=NULL,
+    legendPosition = 'right',
+    labSize = 2.8, pointSize = 4.5, sizeLoadingsNames = 5)
+    
+      biplot(p, showLoadings = F,colby = 'rascore',lab=NULL,
+    legendPosition = 'right',
+    labSize = 2.8, pointSize = 4.5, sizeLoadingsNames = 5)
+      
+# 3. 查看PC贡献（方差解释比例）
+screeplot(p, axisLabSize = 12)
+
+# 4. 查看变量（基因）贡献
+plotloadings(p,
+    rangeRetain = 0.01,
+    labSize = 4.0,
+    title = 'Loadings plot',
+    subtitle = 'PC1, PC2, PC3, PC4, PC5',
+    caption = 'Top 1% variables',
+    drawConnectors = TRUE)
+
+# 5. 计算样本特征变量（metadata）与PC的相关性
+  eigencorplot(p, components = getComponents(p, seq_len(4)),
+    metavars = group_name_list,
+    col = c('white', 'cornsilk1', 'gold', 'forestgreen', 'darkgreen'),
+    cexCorval = 1.2,
+    fontCorval = 2,
+    posLab = 'all',
+    rotLabX = 45,
+    scale = TRUE,
+    main = bquote(Principal ~ component ~ Pearson ~ r^2 ~ clinical ~ correlates),
+    plotRsquared = TRUE,
+    corFUN = 'pearson',
+    corUSE = 'pairwise.complete.obs',
+    corMultipleTestCorrection = 'BH',
+    signifSymbols = c('****', '***', '**', '*', ''),
+    signifCutpoints = c(0, 0.0001, 0.001, 0.01, 0.05, 1))
+```
+
+#### ggpairs
+```{r,eval=T}
+library(GGally)
+library(rlang)
+n=4
+
+palette_colors <- pokepal(pokemon = 137, spread = 8) # 颜色调色板
+cont_colors <- colorRampPalette(c("blue", "white", "red"))(100)
+
+# 假设 p$rotated 是 PCA 结果，行是样本，列是 PC1, PC2,...
+# samples 是元数据，行名和 p$rotated 的行名对应
+
+for(group_var in group_name_list[-c(1,2)]){
+  
+  group_vec <- samples[[group_var]]
+  
+  # 转因子（如果是字符）
+  if(is.character(group_vec)){
+    group_vec <- factor(group_vec)
+  }
+  is_continuous <- is.numeric(group_vec)
+  
+ # 颜色映射
+  if (is_continuous) {
+    color_scale <- scale_color_gradientn(colors = cont_colors)
+    fill_scale <- scale_fill_gradientn(colors = cont_colors)
+  } else {
+    n_levels <- length(levels(group_vec))
+    colors_use <- rep(palette_colors, length.out = n_levels)
+    names(colors_use) <- levels(group_vec)
+    color_scale <- scale_color_manual(values = colors_use)
+    fill_scale <- scale_fill_manual(values = colors_use)
+  }
+  
+  # 合并pca和分组变量
+  plot_data <- data.frame(p$rotated[,1:4])
+  
+  # 确保pca和samples行顺序对应，如果不对应需调整
+  if(!all(rownames(plot_data) == rownames(samples))){
+    stop("p$rotated 和 samples 的行名顺序不一致！请检查")
+  }
+  
+  plot_data[[group_var]] <- group_vec
+  
+  # 因子转换（便于配色）
+  # if(!is.factor(plot_data[[group_var]])){
+  #   plot_data[[group_var]] <- factor(plot_data[[group_var]])
+  # }
+  
+  if(is_continuous==F&group_var%in%c("ETHNICITY","location_of_joint_biopsy")==F){
+
+  pp <- ggpairs(plot_data,
+                mapping = aes_string(color = group_var, alpha = 0.7),
+                upper = list(continuous = wrap("cor", size = 4)),
+                lower = list(continuous = wrap("points", size=1.5)),
+                diag = list(continuous = wrap("densityDiag"),
+              progress = FALSE)
+  ) +
+    theme_bw() +
+    theme(legend.position = "right")+
+    color_scale+
+    fill_scale
+
+  }else{
+    pp <- ggpairs(plot_data,
+                upper = list(continuous = wrap("cor", size = 4)),
+                lower = list(continuous = wrap("points", size=1.5)),
+                diag = list(continuous = wrap("densityDiag"),
+              progress = FALSE)
+  ) +
+    theme_bw() +
+    theme(legend.position = "right")
+  }
+  
+
+print(pp)
+  
+  if(exists("output") && output == "T"){ 
+    ff <- ifelse(exists("ff"), ff, ".") # 默认当前目录
+    dir.create(file.path(ff, "pairsplot"), showWarnings = FALSE)
+    jpeg(filename = paste0(ff, "/pairsplot/1_ggpairsPCA_",Projectno,"_",group_var,".jpeg"), 
+         width = 13 + 0.23*nchar(group_var), height = 7, units = "in", res = 300)
+    print(pp)
+    dev.off()
+  }
+}
+
+
+```
+
+### Cross plot - TNF score RA score
+```{r,eval=T}
+# 确保 group 是因子变量
+samples$group <- factor(samples$group)
+samples$tnfscore <- as.numeric(samples$tnfscore)
+samples$rascore <- as.numeric(samples$rascore)
+
+# 散点图
+ggplot(samples, aes(x = rascore, y = tnfscore, color = group)) +
+  geom_point(size = 3, alpha = 0.8) +
+  scale_color_manual(values = levels(group.col) )+
+  theme_minimal(base_size = 14) +
+  labs(
+    x = "RA Signature Score",
+    y = "TNF Signature Score",
+    color = "Group",
+    title = "RA vs TNF Signature Scores by Group"
+  ) +
+  theme(
+    panel.grid = element_blank(),
+    legend.position = "right"
+  )
+
+cor.test(samples$tnfscore,samples$rascore) #correlation test
+```
+
+### Heatmap
+🔥 2. 热图 Heatmap（展示 DEGs 表达情况）
+✅ 取前若干个显著基因（如前100个），并取 logCPM 表达值
+```{r,eval=T}
+heatmap_list<-list("TNF signature"=c("NFKBIA", "TNFAIP3", "NFKB2", "BIRC3", "CD83", "IRF1", "NFKBIE", "TNIP1", "RELB", "TSC22D3", "ZNF503"),  #signature genes + 2 downreg
+                "TNF family"= c(
+  "TNF", "LTA", "FASLG", "TNFSF10", "TNFSF11", "TNFSF12", "TNFSF13",
+  "TNFSF13B", "TNFSF14", "TNFSF15", "TNFSF18", "TNFSF4", "TNFSF5",
+  "TNFSF6", "TNFRSF1A", "TNFRSF1B", "TNFRSF10A", "TNFRSF10B", "TNFRSF10C",
+  "TNFRSF10D", "TNFRSF11A", "TNFRSF11B", "TNFRSF12A", "TNFRSF13B",
+  "TNFRSF14", "TNFRSF17", "TNFRSF18", "TNFRSF19", "TNFRSF25", "TNFRSF4",
+  "TNFRSF5", "TNFRSF6B", "TNFRSF8", "TNFRSF9"
+)   ,
+"TNF Hallmark"=c(pr2$Hallmarkdown,pr2$Hallmarkup),
+"Chemokine"=c("CXCL1", "CXCL2", "CXCL3", "CXCL5", "CXCL6", "CXCL8", "CXCL9", "CXCL10",
+  "CXCL11", "CXCL12", "CXCL13", "CXCL14", "CXCL16", "CXCL17",
+  "CCL1", "CCL2", "CCL3", "CCL4", "CCL5", "CCL7", "CCL8", "CCL11",
+  "CCL17", "CCL18", "CCL19", "CCL20", "CCL21", "CCL22", "CCL24", "CCL25", "CCL26", "CCL27", "CCL28","CX3CL1", "XCL1", "XCL2")
+)
+```
+
+```{r,eval=T}
+library(pheatmap)
+
+for(i in 1:length(heatmap_list)){
+  
+top100_genes <- heatmap_list[[i]]
+
+# 过滤表达矩阵（只取存在的基因）
+genes_available <- top100_genes[top100_genes %in% rownames(logCPM)]
+mat <- logCPM[genes_available, ]  # 行是基因，列是样本
+
+# 构造 annotation dataframe（假设 samples$group1 是预处理过的分组变量）
+annotation_col <- data.frame(Group = samples$group)
+rownames(annotation_col) <- colnames(mat)
+
+# 提取所有分组标签
+group_levels <- unique(annotation_col$Group)
+
+# 手动指定颜色
+group_colors <- c(
+  " no"       = "#BDBDBD",  # 灰色（不反应）
+  " moderate" = "#2196F3",  # 蓝色（中等反应）
+  " good"     = "#4CAF50"   # 绿色（良好反应）
+)
+
+# annotation_colors 要求是 list，每个注释列是一个命名向量
+ann_colors <- list(Group = group_colors)
+
+
+# 自定义颜色：蓝 - 白 - 红
+my_palette <- colorRampPalette(c("navy", "white", "firebrick3"))(100)
+
+# 自定义分段：-2 到 2，固定上下限
+my_breaks <- seq(-2, 2, length.out = 101)  # 注意要比颜色多 1 个值
+
+# 画热图
+p<-pheatmap(mat,
+         annotation_col = annotation_col,
+         annotation_colors = ann_colors,
+         #cluster_cols = F,
+         scale = "row",  # 按行标准化
+         color = my_palette,
+         breaks = my_breaks,
+         #show_rownames = F,
+         show_colnames = F,
+         fontsize_col = 10,
+         clustering_distance_rows = "euclidean",
+         clustering_distance_cols = "euclidean",
+         clustering_method = "complete",
+         main = paste0(names(heatmap_list)[[i]]," Genes Heatmap")
+         # main = "Top 100 DEGs - All Comparison"
+         )
+
+print(p)
+
+}
+```
+
+### BCV plot
+```{r,eval=T}
+group1 <- factor(samples$group)
+design <- model.matrix(~ 0 + group)
+colnames(design) <- make.names(colnames(design))  # ensure syntactically valid names
+```
+
+✅ 第一段：找出高 biological coefficient of variation (BCV) 的基因并可视化表达
+```{r BCV,eval=T}
+Disp<-estimateDisp(count_filtered, design, robust=TRUE)
+plotBCV(Disp)
+table(Disp$prior.df==min(Disp$prior.df))
+
+top_BCV<-order(Disp$prior.df)[1:10]
+BCV_name<-Disp$genes$gene_name[top_BCV]
+BCV_x<-Disp$AveLogCPM[top_BCV]
+BCV_y<-sqrt(Disp$tagwise.dispersion[top_BCV])#standard deviation in object but variation in BCV plot
+plotBCV(Disp)
+points(BCV_x,BCV_y,col="red",pch=19,cex=1)
+text(BCV_x,BCV_y,BCV_name,pos=4)
+z<-Disp$genes[top_BCV,]
+z
+
+RPKM_filter<-rpkm(count_filtered)
+count<-RPKM_filter[match(rownames(Disp)[top_BCV],rownames(RPKM_filter)),]
+rownames(count)<-BCV_name
+for(i in 1:nrow(count)){
+  barplot(count[i,],col=as.character(group.col),names.arg = samples$sample, las=2, main = rownames(count)[i])
+}
+```
+✅ 第二段：可视化 batch effect 
+```{r Visulize-batch-effect,eval=F}
+logCPM_BC <- removeBatchEffect(logCPM, batch = samples$patient, design = design)
+plotMDS(logCPM_BC, col=as.character(group.col), main="MDS after batch correction")
+```
+
+
+## 1.6.DE - limma voom
+Using limma with the voom-transformed data, DE genes are identified between selected patient groups. The results include logFC, p-values, and adjusted p-values (FDR).
+```{r,eval=T}
+## ---------------------------
+## Limma-trend differential expression pipeline
+## Suitable for log2-CPM RNA-seq data
+## This pipeline supports multiple contrasts and includes robust eBayes
+## ---------------------------
+
+# 1. Define groups and design matrix
+group1 <- factor(samples$group)
+design <- model.matrix(~ 0 + group)
+colnames(design) <- make.names(colnames(design))  # ensure syntactically valid names
+
+# 2. Fit linear model 建模病人间相关性
+patient<-as.factor(samples$patient)
+fit<- edgeR::voomLmFit(count_filtered, design, block=patient,plot=T,
+                 sample.weights=F)
+```
+
+
+```{r,eval=T}
+# 3. Define contrasts of interest
+contrast <- makeContrasts(
+  RprevsMRpre     = group.good - group.moderate,
+  RprevsNRpre     =  group.good - group.no,
+  levels = design
+)
+contrast 
+
+# 4. Apply contrasts and empirical Bayes moderation
+fit_cont <- contrasts.fit(fit, contrast)
+fit_cont <- eBayes(fit_cont, trend = TRUE, robust = TRUE)  # trend=TRUE for RNA-seq, robust=TRUE handles outliers
+
+plotSA(fit_cont)
+top.tab<-topTable(fit_cont,number=100)
+head(top.tab)
+
+# 5. Summarize differential expression results
+DT <- decideTests(fit_cont,lfc = 0,p.value = 0.05)  
+summary(DT)  # view number of DEGs in each contrast
+
+# 6. Extract DE gene lists (FDR < 0.05 and |log2FC| > 1)
+DE_res <- list()
+DE_genelist <- data.frame()
+
+for (i in seq_len(ncol(fit_cont$coefficients))) {
+  contrast_name <- colnames(fit_cont$coefficients)[i]
+  res <- topTable(fit_cont, coef = contrast_name, number = Inf)
+  res$Comparison <- contrast_name
+  
+  # Store full result and extract significant genes
+  DE_res[[contrast_name]] <- res
+  DE_genelist <- rbind(DE_genelist, subset(res, adj.P.Val < 0.05 & abs(logFC) > 0))
+}
+```
+
+### Volcano
+🌋 1. 火山图 Volcano Plot
+我们用 ggplot2 来画图。对所有 DE_res 里的对比组都画火山图
+```{r,eval=T}
+# 创建一个列表保存所有 volcano 图
+volcano_plots <- list()
+
+# 循环画图
+for (name in names(DE_res)) {
+  res <- DE_res[[name]]
+  res$threshold <- with(res, ifelse(adj.P.Val < 0.05 & abs(logFC) > 1,
+                                    ifelse(logFC > 1, "Up", "Down"), "Not sig"))
+  
+  p <- ggplot(res, aes(x = logFC, y = -log10(adj.P.Val), color = threshold)) +
+    geom_point(alpha = 0.6, size = 1.5) +
+    scale_color_manual(values = c("Up" = "#D62728", "Down" = "#1F77B4", "Not sig" = "grey")) +
+    theme_minimal() +
+    labs(title = paste("Volcano Plot:", name),
+         x = "log2 Fold Change", y = "-log10(adj.P.Val)") +
+    geom_vline(xintercept = c(-1, 1), linetype = "dashed", color = "black") +
+    geom_hline(yintercept = -log10(0.05), linetype = "dashed", color = "black")
+  
+  # 保存到列表
+  volcano_plots[[name]] <- p
+  print(p)
+}
+```
+
+
+
+# 2. Scoring samples
+## 2.1 Feature Preparation and Signature Loading
+This section prepares the gene expression matrix and loads precomputed gene signatures for further scoring analysis.
+```{r}
+# Load predefined gene signatures (combined score, up/down-regulated DE genes)
+load(paste0(wd, "/../../../signature/3signature_1.RData"))   # loads object: pr2
+
+# Use the combined gene signature from pr2
+sig1 <- pr2$combine
+
+# Initialize sample metadata table for TNF score
+tab <- data.frame(id = samples$sample, tnfscore = "")
+
+# Copy expression matrix and metadata
+exp <- logCPM
+meta <- samples
+```
+
+## 2.2 Load and Filter RA-specific Gene Features
+This part reads RA-related features and splits them into upregulated and downregulated gene sets based on t-statistics.
+```{r}
+# Load RA feature gene list
+feature <- read.csv(paste0(wd, "/../RAfeature.csv"), header = TRUE)
+
+# Filter based on adjusted p-value threshold
+f2 <- subset(feature, T.test.RA.HC._adj.P.Val < 0.0005)
+
+# Extract gene names (after ":" in "GeneID:Name")
+f2$Name <- sapply(f2$Name, function(x) strsplit(x, ":")[[1]][2])
+
+# Identify RA-up and RA-down genes
+sig3 <- unique(f2$Name[f2$T.test.RA.HC._t > 0])  # RA upregulated
+sig4 <- unique(f2$Name[f2$T.test.RA.HC._t < 0])  # RA downregulated
+
+# Summary counts
+length(sig3)  # 3252
+length(sig4)  # 2979
+```
+
+## 2.3 Compute Gene Signature Scores Using singscore
+This section ranks gene expression per sample and computes sample-level scores for TNF and RA-related signatures.
+```{r}
+# Prepare expression matrix for scoring
+x <- exp  # logCPM expression matrix
+
+# Rank genes within each sample
+rankData <- rankGenes(x)
+
+# === TNF Signature Score ===
+if (exists("sig2") == TRUE) {
+  # If both upregulated and downregulated sets are available
+  scoredf <- simpleScore(rankData, upSet = sig1, downSet = sig2)
+  
+  # Visualize rank density for one sample (sample 2 shown)
+  plotRankDensity(rankData[, 2, drop = FALSE], 
+                  upSet = sig1, 
+                  downSet = sig2, 
+                  isInteractive = FALSE)
+  
+} else {
+  # If only upregulated genes are used
+  scoredf <- simpleScore(rankData, upSet = sig1)
+  
+  # Rank density plot (sample 2)
+  plotRankDensity(rankData[, 2, drop = FALSE], 
+                  upSet = sig1, 
+                  isInteractive = FALSE)
+}
+
+# === RA Signature Score ===
+# Use up/down RA-specific gene sets sig3 and sig4
+scoredf1 <- simpleScore(rankData, upSet = sig3, downSet = sig4)
+
+# === Visualize Sample-Level Scores ===
+# Score dispersion by group (e.g., patient/control or treatment)
+plotDispersion(scoredf, 
+               annot = meta$group, 
+               isInteractive = FALSE)
+```
+
+## Target gene vs signature
+```{r,eval=T}
+if (any(rownames(exp) == "TNF")) {
+tab<-data.frame(TNFexp=as.numeric(exp[which(rownames(exp)%in%c("TNF","TNFA","TNLG1F","TNFSF2")),]),Score=scoredf$TotalScore,Group=meta$group)
+ggplot(tab,aes(x=TNFexp,y=Score,color=Group))+
+  geom_point()+
+  theme_classic()  
+}
+```
+
+# 3. Score Assignment and Visualization
+This section calculates patient-wise changes in TNF-related signature scores and visualizes them using violin and box plots.
+```{r}
+# Add TNF and RA scores to sample metadata
+samples$tnfscore <- scoredf$TotalScore
+samples$rascore <- scoredf1$TotalScore
+```
+
+## 3.1 Violin Plots of TNF Scores
+```{r}
+signame="Combinedsig"
+```
+
+### 1️⃣ TNF score by time in RA patients
+```{r}
+group_colors <- c(
+  " no" = "#BDBDBD",         # 浅灰（柔和）
+  " moderate" = "#90CAF9",   # 浅蓝（Pastel 蓝）
+  " good" = "#A5D6A7"        # 浅绿（Pastel 绿）
+)
+
+
+ggplot(samples, aes(x = group, y = tnfscore)) +
+  geom_violin(aes(fill = group), trim = FALSE) +
+  geom_boxplot(width = 0.1, fill = "white") +
+  labs(x = "Drug reponse", y = "TNF score") +
+  theme_classic() +
+  scale_fill_manual(values = group_colors)+
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    legend.position = "none"
+  )+
+  stat_compare_means(method = "wilcox.test",aes(label = paste0("p = ", after_stat(p.format))))
+
+
+if (output == "T") {
+  graph2ppt(file = paste0(ff, "/Response_",Projectno,"_", signame, ".pptx"), width = 3, height = 3)
+}
+```
+
+
+## 3.2 Statistical Analysis: TNF Score
+🔬 Paired t-tests Within Response Groups
+```{r}
+# response
+s3 <- samples$tnfscore[samples$group == " good" ]
+s4 <- samples$tnfscore[samples$group == " moderate" ]
+s5 <- samples$tnfscore[samples$group == " no"]
+
+cat("\nP (Good response vs Moderate response):", t.test(s3, s4)$p.value,
+    "\nP (No response vs Good response):", t.test(s5, s3)$p.value,
+    "\nP (No response vs Moderate response):", t.test(s5, s4)$p.value)
+```
+
+## 3.3 Violin Plots: RA Score
+```{r}
+# RA score by treatment group
+ggplot(samples, aes(x = group, y = rascore)) +
+  geom_violin(aes(fill = group), trim = FALSE) + 
+  geom_boxplot(width = 0.1, fill = "white") +
+  labs(title = "RA score", x = "Treatment", y = "Score") +
+  theme_classic() +
+  scale_fill_manual(values =group_colors) +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1))
+```
+
+# 4. Regression Modelling
+### Correlation check
+```{r,eval=T}
+#name_num<-group_name_list[group_name_list_type=="numeric"]
+name_num<-group_name_list[group_name_list_type=="numeric"]
+name_cat<-group_name_list[group_name_list_type=="factor"]
+
+cor_tab<-as.matrix(samples[,name_num])
+cor_tab<-apply(cor_tab,2,as.numeric)
+cor_matrix <- cor(cor_tab, method = "pearson",use="pairwise.complete.obs")  
+
+my_col <- colorRampPalette(c("steelblue","white", "coral"))(200)
+library(corrplot)
+corrplot(cor_matrix, method = "color", type = "upper", tl.col = "black", tl.srt = 45, col = my_col,)
+```
+
+
+```{r,eval=T}
+# https://machinelearningmastery.com/feature-selection-with-the-caret-r-package/
+t1<-subset(samples)
+
+model_data <- t1[,names(t1)%in%c("group",name_num)]
+model_data$group<-as.factor(model_data$group)
+model_data[,-grep("group",names(model_data))] <- apply(model_data[,-grep("group",names(model_data))],2,as.numeric)
+model_data1 <- model_data[complete.cases(model_data),] #keep rows
+
+# ensure the results are repeatable
+set.seed(17)
+# load the library
+library(caret)
+# find attributes that are highly corrected (ideally >0.75)
+highlyCorrelated <- findCorrelation(cor_matrix, cutoff=0.75)
+# print indexes of highly correlated attributes
+print(highlyCorrelated)
+
+## feature importance
+# prepare training scheme
+control <- trainControl(method="repeatedcv", number=10, repeats=3)
+# train the model
+model <- train(group~., data=model_data1 , method="lvq", preProcess="scale", trControl=control)
+# estimate variable importance
+importance <- varImp(model, scale=FALSE)
+# summarize importance
+print(importance)
+# plot importance
+plot(importance)
+
+set.seed(17)
+# Feature selection
+# define the control using a random forest selection function
+control <- rfeControl(functions=rfFuncs, method="cv", number=10)
+# run the RFE algorithm
+results <- rfe(model_data1[,-1],model_data1$group, sizes=c(1:(ncol(model_data1)-1)), rfeControl=control)
+# summarize the results
+print(results)
+# list the chosen features
+predictors(results)
+# plot the results
+plot(results, type=c("g", "o"))
+```
+
+
+# 5. Cell type deconvolution-CIBERSORT
+```{r,eval=F}
+# 安装依赖
+# install.packages("devtools")
+# devtools::install_github("Moonerss/CIBERSORT")
+
+library(CIBERSORT)
+
+# 生成非 log CPM
+expr <- cpm(count_filtered, log = F)
+
+# 将 rownames 移到第一列，并命名为 "Gene symbol"
+expr_out <- cbind(`Gene symbol` = rownames(expr), expr)
+
+# write.table(expr_out,
+#             file = paste0(tf, "/CPM_for_CIBERSORT_",Projectno,".txt"),
+#             sep = "\t",
+#             row.names = FALSE,
+#             quote = FALSE)
+
+sig_matrix <- system.file("extdata", "LM22.txt", package = "CIBERSORT")
+mixture_file <- paste0(tf, "/CPM_for_CIBERSORT_",Projectno,".txt")
+# results <- cibersort(sig_matrix, mixture_file, perm=1000, QN=FALSE)   # permutation takes time
+
+# 查看结果
+head(results)
+#if(output=="T"){write.csv(results,file=paste0(tf,"/CIBERSORT_result_",Projectno,".csv"))}
+```
+
+
+## Visualize 
+```{r}
+# pbmc_celltypes <- c(
+#   "B.cells.naive", "B.cells.memory", "Plasma.cells",
+#   "T.cells.CD8", "T.cells.CD4.naive", "T.cells.CD4.memory.resting",
+#   "T.cells.CD4.memory.activated", "T.cells.follicular.helper", 
+#   "T.cells.regulatory..Tregs.", "T.cells.gamma.delta",
+#   "NK.cells.resting", "NK.cells.activated",
+#   "Monocytes", 
+#   "Dendritic.cells.resting", "Dendritic.cells.activated"
+# )
+# 
+# 
+# # 读取结果表格（例如 Results.txt 是 CIBERSORT 输出）
+# ciber <- read.csv(file=paste0(tf,"/CIBERSORT_result_",Projectno,".csv"))
+# 
+# # 提取PBMC相关细胞类型 + 保留最后的 P-value / Correlation / RMSE 三列
+# extra_cols <- c("P.value", "Correlation", "RMSE")
+# keep_cols <- intersect(colnames(ciber), c(pbmc_celltypes, extra_cols))
+# 
+# # 筛选
+# tab <- ciber[, keep_cols]
+
+tab <- read.csv(file=paste0(tf,"/CIBERSORT_result_",Projectno,".csv"))
+```
+
+先去除统计列，只保留细胞比例
+```{r}
+library(tidyverse)
+
+# 假设 results 是数据框
+# 统计列名称通常是 P.value、Correlation、RMSE
+stat_cols <- c("P.value", "Correlation", "RMSE")
+cell_fraction <- tab %>%
+  select(-all_of(stat_cols)) %>%
+  select(where(~ !all(. == 0)))  # 去除所有值都是0的列
+
+
+# 查看数据
+head(cell_fraction)
+
+# 假设 samples_info 是样本表，有 SampleID 和 group、tnfscore
+sample_col<-c("sample","group","tnfscore","rascore")
+
+names(cell_fraction)[1]<-"sample"  # 如果没有，补上样本名
+samples_info<-samples[,names(samples)%in%sample_col]
+
+# 合并样本信息
+merged_df <- left_join(cell_fraction, samples_info, by = "sample")
+
+library(reshape2)
+
+# 转长格式
+long_df <- melt(merged_df, id.vars =c(sample_col),
+                variable.name = "CellType", value.name = "Fraction")
+```
+
+
+绘制不同组之间细胞组成的差异
+### Boxplot - all
+```{r}
+library(ggpubr)
+
+ggplot(long_df, aes(x = group, y = Fraction, fill = group)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.2, alpha = 0.5, shape = 21, color = "black", size = 1) +
+  stat_compare_means(method = "wilcox.test", label = "p.signif") +  # 添加p星号
+  facet_wrap(~ CellType, scales = "free_y", nrow = 4) +
+  scale_fill_brewer(palette = "Pastel1") +
+  labs(title = "Immune Cell Fractions by Group",
+       y = "Cell fraction", x = "Group") +
+  theme_bw() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    strip.text = element_text(size = 10),
+    legend.position = "none"
+  )
+if (output == "T") {
+  graph2ppt(file = paste0(ff,"/5_CellinGroup.pptx"), width = 11, height = 8)
+}
+
+```
+
+
+
+### Stacked plot
+多细胞类型堆积柱状图（Stacked barplot）
+```{r}
+ggplot(long_df, aes(x = sample, y = Fraction, fill = CellType)) +
+  geom_bar(stat = "identity") +
+  facet_wrap(~ group, scales = "free_x") +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1)) +
+  labs(title = "Immune Cell Composition by Sample and Group")
+
+if (output == "T") {
+  graph2ppt(file = paste0(ff,"/5_CellinSample.pptx"), width = 8, height = 6)
+}
+```
+
+
+
+### Correltion - TNF
+计算细胞比例与 TNFscore 的相关性
+```{r}
+library(corrr)  # 也可以用 base cor()
+
+# 选取细胞比例列
+cell_cols <- setdiff(colnames(cell_fraction), "sample")
+
+cors <- as.data.frame(t(sapply(cell_cols, function(cell) {
+  cor.test(merged_df[[cell]], merged_df$tnfscore, method = "pearson")
+})))
+
+# 提取相关系数和p值
+cor_results <- data.frame(
+  CellType = cell_cols,
+  Correlation = as.numeric(cors$estimate),
+  P.value = as.numeric(cors$p.value)
+)
+
+# 查看显著相关的
+cor_results %>% filter(P.value < 0.05) %>% arrange(desc(abs(Correlation)))
+
+if(output=="T"){write.csv(cor_results,file = paste0(tf,"/5_Cell_TNF_Pval_",Projectno,".csv"))}
+```
+
+
+### NLR
+Neutrophil 和 Lymphocyte 的比例 & NLR（中性粒细胞/淋巴细胞）
+```{r,eval=T}
+# 提取 neutrophil 和 lymphocyte 数据
+neutro_lympho <- long_df %>%
+  filter(CellType %in% c("Neutrophils","Monocytes","NK.cells.activated", "T.cells.CD8", "T.cells.CD4.naive", "B.cells.memory")) %>%
+  pivot_wider(names_from = CellType, values_from = Fraction) %>%
+  mutate(
+    lymphocyte = rowSums(select(., starts_with("T."), starts_with("B.")), na.rm = TRUE),
+    NLR = Neutrophils / lymphocyte
+  )
+
+ggplot(neutro_lympho, aes(x = group, y = NLR, fill = group)) +
+  geom_boxplot() +
+  geom_jitter(width = 0.2, alpha = 0.5) +
+  stat_compare_means(method = "wilcox.test", label = "p.signif") +
+    scale_fill_brewer(palette = "Pastel1") +
+  theme_bw() +
+  labs(title = "Neutrophil-to-Lymphocyte Ratio (NLR)",
+       y = "NLR", x = "Time")
+
+```
+
+### Wilcox test
+```{r}
+celltype_pvals <- long_df %>%
+  group_by(CellType) %>%
+  summarise(
+    p = tryCatch(kruskal.test(Fraction ~ group)$p.value, error = function(e) NA),
+    .groups = "drop"
+  ) %>%
+  arrange(p)
+
+celltype_pvals
+
+if(output=="T"){write.csv(celltype_pvals,file = paste0(tf,"/5_Celltype_Pval_",Projectno,".csv"))}
+```
+

@@ -1,0 +1,2851 @@
+---
+title: "ADO Gene Expression Profile in TCGA RNA-seq Data"
+output:
+  html_document:
+    theme: flatly
+    code_folding: "hide"    # 代码默认折叠，方便查看和隐藏
+    toc: yes
+    toc_float:
+      collapsed: true
+---
+This analysis demonstrates the processing and overview of ADO gene expression based on TCGA RNA-seq TPM data, including data loading, annotation, correlation analysis, survival analysis and linear modelling.
+
+```{r setup, include=FALSE}
+library(ggplot2)
+library(knitr)
+
+knitr::opts_chunk$set(
+  message = FALSE,    # suppress messages during knitting
+  warning = FALSE,    # suppress warnings during knitting
+  echo = TRUE,        # show code in output
+  results = 'markup', # nicely formatted results
+  fig.width = 7,      # figure width in inches
+  fig.height = 5,     # figure height in inches
+  fig.align = 'center', # center-align figures
+  fig.retina = 2      # generate high-resolution (retina) figures
+)
+
+# Set a global ggplot2 theme for cleaner, nicer plots
+theme_set(
+  theme_minimal(base_size = 14) + 
+    theme(
+      panel.grid.major = element_line(color = "grey85"), # subtle major grid lines
+      panel.grid.minor = element_blank(),                # remove minor grid lines
+      axis.title = element_text(face = "bold"),          # bold axis titles
+      plot.title = element_text(hjust = 0.5, face = "bold") # centered, bold plot title
+    )
+)
+```
+
+
+#  0. Set Paths and Load Packages
+We define the working directory and create folders for data, figures, and tables. Then, we load all required R and Bioconductor packages for downstream analysis.
+```{r}
+# Define the main project path (uncomment the one appropriate to your system)
+# path <- "W:/2022Meta"                                # Windows
+# path <- "/Users/yumi/Downloads/2022Meta"             # macOS
+path <- "/home/users/allstaff/zhang.yim/2022Meta"      # Linux
+path="/Users/yumi/yumi/lab/wehi/2022Meta"
+
+folder_name <- "TCGA"
+
+wd <- file.path(path, "Data")
+ff <- file.path(path, "Figure", "application", folder_name)
+tf <- file.path(path, "Table", "application", folder_name)
+
+dir.create(wd, showWarnings = FALSE, recursive = TRUE)
+dir.create(ff, showWarnings = FALSE, recursive = TRUE)
+dir.create(tf, showWarnings = FALSE, recursive = TRUE)
+
+output <- "F"
+
+required_packages <- c(
+  "SummarizedExperiment", "ggplot2", "survival", "gprofiler2",
+  "pheatmap", "VennDiagram", "export", "dplyr", "stringr",
+  "tidyr", "TCGAbiolinks", "ggfortify", "survminer","broom","purrr",
+  "ComplexHeatmap","circlize","clusterProfiler","org.Hs.eg.db","ggrepel",
+  "fastICA","forcats","singscore","msigdbr"
+)
+
+invisible(lapply(required_packages, library, character.only = TRUE))
+```
+
+# 1. Load TCGA Expression Dataset
+Load the full TCGA RNA-seq expression data saved as a SummarizedExperiment object.
+```{r}
+tcga <- readRDS(file.path(wd, "TCGA", "tcgaFull_se.rds"))
+```
+
+Load precomputed gene signature data for downstream analysis.
+```{r}
+load(file.path(wd, "..", "signature", "3signature_1.RData"))
+```
+
+Extract TPM Expression Matrix
+Extract the TPM matrix from the SummarizedExperiment object and preview.
+```{r}
+exp <- assays(tcga)[[1]]
+head(exp[, 1:5])
+```
+
+Map Gene Identifiers to HGNC Symbols
+Use g:Profiler to convert gene IDs to HGNC gene symbols, then make them unique.
+```{r}
+geneAnnotation <- gprofiler2::gconvert(rownames(exp), target = "HGNC")
+mapped_genes <- geneAnnotation$target[match(rownames(exp), geneAnnotation$input)]
+rownames(exp) <- make.names(mapped_genes, unique = TRUE)
+```
+
+Log-Transform TPM Values
+Log-transform TPM with a small offset to stabilize variance.
+```{r}
+log_tpm<-log(exp + 1e-6)
+log_tpm[1:5,1:5]
+```
+
+## 1.1 Sample Information and Classification
+In TCGA barcode annotations, the sample type codes provide information on the tumor or tissue origin:
+"05" = Additional - New Primary
+Indicates an additional primary tumor sample from the same patient but from a different anatomical site or time point.
+
+"07" = Additional Metastatic
+Indicates an additional metastatic tumor sample, distinct from the main metastatic lesion.
+
+Because samples with codes "05" and "07" are relatively few and may have heterogeneous origins, they are generally recommended for use only in specialized study designs such as longitudinal sampling, time-series analysis, or multi-site sampling.
+
+```{r}
+# Extract sample metadata from the TCGA SummarizedExperiment object
+meta <- colData(tcga)
+meta.tab <- as.data.frame(meta)
+
+# Remove duplicated rows to get unique samples
+meta.tab_unique <- meta.tab[!duplicated(meta.tab), ]
+
+# Count unique patients
+num_patients <- length(unique(meta.tab$patient))
+
+# Extract sample type codes (two digits starting at position 14 in barcode)
+meta.tab$batch <- sub(".*-(\\d{2})$", "\\1", meta.tab$barcode)
+meta.tab$type <- gsub("^TCGA-", "", meta.tab$project)
+
+# Display counts of different sample types by batch code
+table(meta.tab$batch)
+
+# Retrieve molecular subtypes (requires TCGAbiolinks)
+m.sub <- TCGA_MolecularSubtype(meta.tab$barcode)$subtypes
+meta.tab$molecular_subtype <- m.sub$subtype[match(meta.tab$barcode, m.sub$samples)]
+
+# Define a function to group tumor types into broader anatomical or functional categories
+get_group <- function(tumor) {
+  if (tumor %in% c("LGG", "GBM", "UVM")) return("CNS")                     # Central Nervous System
+  if (tumor %in% c("COAD", "READ", "STAD", "LIHC", "PAAD", "CHOL", "ESCA")) return("GI")    # Gastrointestinal
+  if (tumor %in% c("PRAD", "BLCA", "KIRC", "KIRP", "KICH", "TGCT")) return("GU")            # Genitourinary
+  if (tumor %in% c("BRCA", "OV", "UCEC", "CESC", "UCS")) return("Female-related")                  # Female-specific cancers
+  if (tumor %in% c("LUAD", "LUSC", "HNSC")) return("Lung")                                # Lung and head-neck cancers
+  if (tumor %in% c("LAML", "DLBC", "THYM")) return("Hematologic")                              # Hematologic and immune-related cancers
+  if (tumor %in% c("THCA", "PCPG", "ACC")) return("Endocrine")                            # Endocrine tumors
+  if (tumor %in% c("SARC", "MESO", "SKCM")) return("Sarcoma/Melanoma")                    # Soft tissue sarcomas and melanoma
+  return("Other")
+}
+
+# Apply tumor grouping to each sample
+meta.tab$tumor_group <- sapply(sub("^TCGA-", "", meta.tab$project), get_group)
+
+# Extract the sample type code from the barcode (characters 14-15)
+meta.tab$sample_type_code <- substr(meta.tab$barcode, 14, 15)
+
+# Map sample type codes to descriptive labels
+sample_type_map <- c(
+  "01" = "Tumor",
+  "02" = "Recurrent Tumor",
+  "03" = "Primary Blood Tumor",
+  "05" = "Additional - New Primary",
+  "06" = "Metastasis",
+  "07" = "Additional Metastatic",
+  "10" = "Blood Normal",
+  "11" = "Normal Tissue"
+)
+
+# Assign descriptive sample types
+meta.tab$sample_type <- sample_type_map[meta.tab$sample_type_code]
+
+# View contingency table of sample types by tumor type
+table(meta.tab$sample_type, meta.tab$type)
+```
+
+
+## 1.2 TNF Score Calculation and Related Signature Scoring
+We calculate the TNF signature score along with several other immune-related gene signatures using singscore. The scores are computed from ranked gene expression data (log2 TPM) and then added to the sample metadata for downstream analysis.
+
+
+```{r}
+# Assume 'pr2' contains predefined gene signatures
+sig1 <- pr2$combine           # TNF signature genes
+sig.hypo <- pr2$hypoxia      # Hypoxia signature
+sig.ifng <- pr2$IFNG         # IFN-gamma signature
+sig.tex <- pr2$Texhaust      # T cell exhaustion signature
+
+# Rank genes across samples (log_tpm matrix with genes in rows and samples in columns)
+rankData <- rankGenes(log_tpm)
+```
+
+
+```{r}
+# Calculate signature scores using singscore's simpleScore function
+score.tnf     <- simpleScore(rankData, upSet = sig1)
+score.hypoxia <- simpleScore(rankData, upSet = sig.hypo)
+score.ifng    <- simpleScore(rankData, upSet = sig.ifng)
+score.tex     <- simpleScore(rankData, upSet = sig.tex)
+score.ROS     <- simpleScore(rankData, upSet = pr2$ROS)
+
+# Add scores as new columns in meta.tab (sample metadata)
+meta.tab$tnfscore     <- score.tnf$TotalScore
+meta.tab$hypoxiascore <- score.hypoxia$TotalScore
+meta.tab$ifngscore    <- score.ifng$TotalScore
+meta.tab$TEXscore     <- score.tex$TotalScore
+meta.tab$ROSscore     <- score.ROS$TotalScore
+
+# Define TNF score group based on median split
+meta.tab$tnfgroup <- ifelse(meta.tab$tnfscore > median(meta.tab$tnfscore, na.rm = TRUE),
+                            "High", "Low")
+meta.tab$tnfgroup <- factor(meta.tab$tnfgroup, levels = c("Low", "High"))
+```
+
+## 1.3 Define colors
+```{r}
+# Color palette for tumor groups (broad categories)
+group_colors <- c(
+  "Hematologic" = "#E63946",        # Vivid Red
+  "CNS" = "#1D3557",                # Deep Bright Blue
+  "GI" = "#2A9D8F",                 # Teal
+  "GU" = "skyblue",                 # Bright Cyan-Blue (alternative: "#52B788" Bright Green)
+  "Female-related" = "#9F7AEA",    # Bright Purple (lighter than original)
+  "Lung" = "pink",                  # Vivid Pink (alternative: "#F72585")
+  "Endocrine" = "#FFD166",          # Bright Gold Yellow
+  "Sarcoma/Melanoma" = "#FF7F11",  # Bright Orange-Brown
+  "Others" = "grey66"               # Neutral Grey
+)
+
+# Color palette for sample types
+sample_colors <- c(
+  "Tumor" = "#E69F00",              # Orange
+  "Recurrent Tumor" = "lightcoral", # Light Coral (reddish)
+  "Primary Blood Tumor" = "#F0E442",# Yellow
+  "Metastasis" = "#E64B35FF",       # Strong Red-Orange
+  "Blood Normal" = "#0072B2",       # Dark Blue
+  "Normal Tissue" = "forestgreen"   # Bright Green
+)
+
+# Colors for TNF score groups
+color_tnfgroup <- c(
+  "High" = "#E64B35FF",   # Dark Red
+  "Low"  = "#4DBBD5FF"    # Blue-Green
+)
+
+# Gradient colors for TNF levels (High, Medium, Low)
+tnf_colors <- c(
+  High = "#D73027",     # Red
+  Medium = "pink",      # Pink
+  Low = "#FFF0E1"       # Soft Flesh Tone (gentle)
+)
+
+# Colors for immune phenotypes
+immune_colors <- c(
+  Hot = "purple",
+  TILrich = "tomato",
+  Quiet = "#3CB371",  # Medium Sea Green
+  Cold = "blue",
+  Other = "lightgrey"
+)
+
+ado_colors <- c(
+  High = "#D73027",     # Red
+  Medium = "pink",      # Pink
+  Low = "#FFF0E1"       # Soft Flesh Tone (gentle)
+)
+```
+
+## Define TNF Score Impact Across TCGA Cancer Types - overall survival
+In this section, we summarize the effect of TNF score on overall survival (OS) across various TCGA cancer types. Based on multivariate Cox regression analysis, we categorized each cancer type according to whether a high TNF score is associated with a beneficial or adverse outcome, and whether this association is statistically significant (sig) or not significant (ns). The compiled results are shown below:
+
+```{r}
+tnf_effect_df <- data.frame(
+  tumor_type = c("GBM", "OV", "LUAD", "LUSC", "PRAD", "UCEC", "BLCA", "TGCT", "ESCA", "PAAD", 
+                 "KIRP", "LIHC", "CESC", "SARC", "BRCA", "THYM", "MESO", "COAD", "STAD", "SKCM", 
+                 "CHOL", "KIRC", "THCA", "HNSC", "LAML", "READ", "LGG", "DLBC", "KICH", "UCS", 
+                 "ACC", "PCPG", "UVM"),
+  tnf_effect = c("TNF adverse (sig)", "TNF beneficial (ns)", "TNF adverse (ns)", "TNF adverse (ns)",
+                 "TNF beneficial (ns)", "TNF beneficial (ns)", "TNF beneficial (ns)", "TNF adverse (ns)",
+                 "TNF beneficial (ns)", "TNF adverse (sig)", "TNF adverse (sig)", "TNF adverse (ns)",
+                 "TNF beneficial (ns)", "TNF beneficial (sig)", "TNF beneficial (sig)", "TNF adverse (ns)",
+                 "TNF beneficial (ns)", "TNF adverse (ns)", "TNF beneficial (ns)", "TNF beneficial (sig)",
+                 "TNF beneficial (ns)", "TNF adverse (sig)", "TNF beneficial (ns)", "TNF beneficial (ns)",
+                 "TNF adverse (ns)", "TNF beneficial (ns)", "TNF adverse (ns)", "TNF adverse (ns)",
+                 "TNF beneficial (ns)", "TNF adverse (ns)", "TNF adverse (ns)", "TNF beneficial (ns)",
+                 "TNF adverse (sig)")
+)
+```
+
+## 1.4 Purity and Tumor-Infiltrating Lymphocytes (TIL) Data Processing
+We load TIL estimation results, transpose the matrix so that samples are rows and features are columns, and convert all data to numeric type for downstream analysis.
+```{r}
+# Load TIL estimation results
+load(file = paste0(tf, "/til_result.RData"))
+
+# Use TPM expression matrix from earlier as 'tpm_matrix'
+tpm_matrix <- exp
+
+# Transpose TIL matrix: samples become rows, features become columns
+til1_t <- as.data.frame(t(til1))
+
+# Assign proper column names (feature names)
+colnames(til1_t) <- as.data.frame(til1)[, 1]
+
+# Remove the first row which contains the feature names
+til1_t <- til1_t[-1, ]
+
+# Set row names as sample IDs (from original til1 column names, excluding the first)
+rownames(til1_t) <- colnames(til1)[-1]
+
+# Convert all data columns to numeric type
+til1_t <- data.frame(
+  lapply(til1_t, function(x) as.numeric(as.character(x))),
+  row.names = rownames(til1_t)
+)
+```
+
+## LGG batch?
+```{r}
+lgg.tab <- exp[,meta.tab$type == "LGG"]
+
+# 2️⃣ 转置成样本 × 基因（prcomp要求列是变量）
+lgg.tab_t <- t(lgg.tab)
+
+# 3️⃣ PCA
+pca_res <- prcomp(lgg.tab_t, scale. = TRUE)  # scale. = TRUE 对每个基因中心化+标准化
+
+# 4️⃣ 提取前两个主成分
+pca_df <- data.frame(
+  PC1 = pca_res$x[,1],
+  PC2 = pca_res$x[,2],
+  Sample = colnames(lgg.tab)
+)
+
+# 如果 meta 信息还想加颜色，比如其他变量
+pca_df$Group <- meta.tab$other_var[meta.tab$type == "LGG"]  # 可选
+
+# 5️⃣ 作图
+library(ggplot2)
+
+ggplot(pca_df, aes(x = PC1, y = PC2)) +
+  geom_point(size = 3) +
+  theme_bw() +
+  labs(title = "PCA of LGG samples",
+       x = paste0("PC1 (", round(summary(pca_res)$importance[2,1]*100, 1), "%)"),
+       y = paste0("PC2 (", round(summary(pca_res)$importance[2,2]*100, 1), "%)"))
+```
+
+
+
+
+# 2. Survival Data Integration and Clinical Phenotype Annotation
+## 2.1 Clinical Phenotype and Molecular Data Preparation
+```{r}
+# Extract ADO expression for all samples (log TPM matrix: genes × samples)
+meta.tab$ADO <- log_tpm[grep("ADO", rownames(log_tpm)), match(meta.tab$barcode, colnames(log_tpm))]
+
+# 1. Filter out normal tissue samples, keep only tumor samples
+tumor_indices <- which(meta.tab$sample_type != "Normal Tissue") # remove normal tissues
+meta.tumor <- meta.tab[tumor_indices, ]
+
+# Count unique patients
+length(unique(meta.tumor$patient))
+
+# Convert any Rle columns to normal vectors
+meta.tumor <- meta.tumor %>%
+  mutate(across(where(~ inherits(., "Rle")), as.vector))
+
+# Extract sample portion from barcode (characters 14-16, e.g. "01A")
+meta.tumor$sample_id <- substr(meta.tumor$barcode, 14, 16)
+
+# Ensure 'patient', 'sample_id', and 'sample_type_code' are characters
+meta.tumor <- meta.tumor %>%
+  mutate(
+    patient = as.character(patient),
+    sample_id = as.character(sample_id),
+    sample_type_code = as.character(sample_type_code)
+  )
+
+# Define sample priority (can be customized)
+sample_priority <- c("01"=1, "06"=2, "02"=3, "11"=4)
+meta.tumor$priority <- sample_priority[meta.tumor$sample_type_code]
+
+# Sort by patient and sample_id to prioritize samples
+meta.tumor_sorted <- meta.tumor[order(meta.tumor$patient, meta.tumor$sample_id), ]
+
+# For each patient, keep only the highest priority sample (first after sorting)
+meta.tumor <- meta.tumor_sorted[!duplicated(meta.tumor_sorted$patient), ]
+
+# Preview and check priority distribution
+head(meta.tumor)
+table(meta.tumor$priority)
+```
+
+
+```{r}
+# 2. Load survival clinical data
+surtab <- read.csv(file.path(wd, "TCGA/survival.csv"))
+
+# Get unique patients in tumor dataset
+unique_patients <- unique(meta.tumor$patient)
+
+# Check which patients have survival data
+matched <- unique_patients %in% surtab$bcr_patient_barcode
+matched_patients <- unique_patients[matched]
+unmatched_patients <- unique_patients[!matched]
+
+cat("Number of unique patients:", length(unique_patients), "\n")
+cat("Number of matched patients:", length(matched_patients), "\n")
+cat("Number of unmatched patients:", length(unmatched_patients), "\n")
+
+head(unmatched_patients)
+```
+
+
+```{r}
+# 3. Keep only tumor samples with matching survival data
+match_idx <- match(meta.tumor$patient, surtab$bcr_patient_barcode)
+keep <- which(!is.na(match_idx))
+meta.tumor <- meta.tumor[keep, ]
+
+# Match expression matrix columns to samples
+match_idx2 <- match(meta.tumor$barcode, colnames(exp))
+
+# Subset survival table to matched patients and add barcode
+surtab1 <- surtab[match_idx[keep], ]
+surtab1$barcode <- meta.tumor$barcode
+barcodes <- meta.tumor$barcode
+barcode_short <- substr(barcodes, 1, 16)  # First 16 characters for purity matching
+
+# 4. Add molecular subtype annotation
+m.sub <- TCGA_MolecularSubtype(barcodes)$subtypes
+surtab1$molecular_subtype <- m.sub$subtype[match(barcodes, m.sub$samples)]
+
+# 5. Add tumor purity estimates (CPE and ESTIMATE methods)
+surtab1$purity.combine  <- Tumor.purity$CPE[match(barcode_short, Tumor.purity$Sample.ID)]
+surtab1$purity.estimate <- Tumor.purity$ESTIMATE[match(barcode_short, Tumor.purity$Sample.ID)]
+
+# 6. Add sample type (tumor tissue type)
+surtab1$sample_type <- meta.tumor$sample_type
+
+# 7. Add signature scores calculated previously
+surtab1$tnfscore      <- meta.tumor$tnfscore
+surtab1$hypoxiascore  <- meta.tumor$hypoxiascore
+surtab1$ifngscore     <- meta.tumor$ifngscore
+surtab1$TEXscore      <- meta.tumor$TEXscore
+surtab1$ROSscore      <- as.numeric(meta.tumor$ROSscore)
+
+# 8. Add TNF receptor expression and other key genes (log TPM)
+surtab1$TNFR1 <- as.numeric(exp["TNFRSF1A", match_idx2])
+surtab1$TNFR2 <- as.numeric(exp["TNFRSF1B", match_idx2])
+surtab1$TIM3  <- as.numeric(exp["HAVCR2", match_idx2])
+surtab1$ADO   <- as.numeric(meta.tumor$ADO)
+
+# 9. Harmonize tumor stage variables into standardized groups
+surtab1$ajcc_pathologic_tumor_stage <- dplyr::case_when(
+  surtab1$ajcc_pathologic_tumor_stage %in% c("Stage 0", "IS") ~ "Stage 0",
+  surtab1$ajcc_pathologic_tumor_stage %in% c("Stage I", "Stage IA", "Stage IB", "I/II NOS") ~ "Stage I",
+  surtab1$ajcc_pathologic_tumor_stage %in% c("Stage II", "Stage IIA", "Stage IIB", "Stage IIC") ~ "Stage II",
+  surtab1$ajcc_pathologic_tumor_stage %in% c("Stage III", "Stage IIIA", "Stage IIIB", "Stage IIIC") ~ "Stage III",
+  surtab1$ajcc_pathologic_tumor_stage %in% c("Stage IV", "Stage IVA", "Stage IVB", "Stage IVC") ~ "Stage IV",
+  TRUE ~ NA_character_
+)
+
+surtab1$clinical_stage <- dplyr::case_when(
+  surtab1$clinical_stage %in% c("Stage 0", "Stage IS") ~ "Stage 0",
+  surtab1$clinical_stage %in% c(
+    "Stage I", "Stage IA", "Stage IA1", "Stage IA2",
+    "Stage IB", "Stage IB1", "Stage IB2", "Stage IC", "I"
+  ) ~ "Stage I",
+  surtab1$clinical_stage %in% c(
+    "Stage II", "Stage IIA", "Stage IIA1", "Stage IIA2",
+    "Stage IIB", "Stage IIC", "IIa", "IIb"
+  ) ~ "Stage II",
+  surtab1$clinical_stage %in% c(
+    "Stage III", "Stage IIIA", "Stage IIIB", "Stage IIIC",
+    "Stage IIIC1", "Stage IIIC2", "III"
+  ) ~ "Stage III",
+  surtab1$clinical_stage %in% c("Stage IV", "Stage IVA", "Stage IVB", "Stage IVC", "IVa", "IVb") ~ "Stage IV",
+  TRUE ~ NA_character_
+)
+
+# 10. Add immune-related scores and tumor purity from TIL data (til1_t)
+surtab1$purity        <- til1_t$tumor.purity[match(barcodes, rownames(til1_t))]
+surtab1$immune_score  <- til1_t$immune[match(barcodes, rownames(til1_t))]
+surtab1$stromal_score <- til1_t$stroma[match(barcodes, rownames(til1_t))]
+
+# 11. Optional: summary checks
+table(surtab1$molecular_subtype)
+table(surtab1$ajcc_pathologic_tumor_stage, surtab1$clinical_stage)
+```
+
+
+## 2.2 Clinical and Molecular Data Preparation for Survival Analysis
+This step prepares the clinical dataset by:
+
+Setting up survival event and time variables.
+
+Selecting variables for univariate and multivariate Cox regression.
+
+Cleaning special missing value codes and converting data types.
+
+Adding grouping variables.
+```{r}
+# 1. Define survival event and time variables, and categorize TNF score group
+df <- surtab1 %>%
+  mutate(
+    OS_event = as.numeric(ifelse(vital_status == "Dead", 1, 0)),   # Overall Survival event indicator
+    OS.time = as.numeric(OS.time),                                # Overall Survival time
+    PFS_event = as.numeric(PFI),                                  # Progression-Free Survival event (already 0/1)
+    PFS.time = as.numeric(PFI.time),                              # Progression-Free Survival time
+    gender = factor(gender),
+    TNFgroup = ifelse(tnfscore > median(tnfscore, na.rm = TRUE), "High", "Low")  # TNF score grouping by median
+  )
+
+# 2. Define variables for univariate and multivariate analysis
+variables.uni <- c(
+  "age_at_initial_pathologic_diagnosis", "gender", "race",
+  "ajcc_pathologic_tumor_stage", "clinical_stage",
+  "histological_type", "histological_grade",
+  "menopause_status", "tumor_status",
+  "treatment_outcome_first_course", "margin_status", "residual_tumor",
+  "tnfscore", "hypoxiascore", "purity", "TEXscore", "ifngscore", "immune_score"
+  # "ICinscore", "ICacscore"  # optionally include
+)
+
+variables.multi <- c(
+  "age_at_initial_pathologic_diagnosis", "gender", "race",
+  "ajcc_pathologic_tumor_stage", "clinical_stage",
+  "histological_type", "histological_grade",
+  "menopause_status",
+  "treatment_outcome_first_course", "margin_status", "residual_tumor",
+  "tnfscore", "hypoxiascore", "purity"
+)
+
+# 3. Clean special missing value codes by replacing with NA
+na_values <- c(
+  "[Not Applicable]", "[Not Available]", "[Not Evaluated]", "[Discrepancy]",
+  "[Unknown]", "#N/A", "NA", "GX", "RX"
+)
+
+df <- df %>%
+  mutate(across(-gender, ~ ifelse(.x %in% na_values, NA, .x))) %>%
+  mutate(
+    age_at_initial_pathologic_diagnosis = as.numeric(age_at_initial_pathologic_diagnosis),
+    tnfscore = as.numeric(tnfscore),
+    hypoxiascore = as.numeric(hypoxiascore),
+    TEXscore = as.numeric(TEXscore),
+    immune_score = as.numeric(immune_score),
+    stromal_score = as.numeric(stromal_score),
+    ifngscore = as.numeric(ifngscore),
+    purity = as.numeric(purity),
+    purity.combine = as.numeric(purity.combine),
+    gender = factor(gender),
+    race = factor(race),
+    ajcc_pathologic_tumor_stage = factor(ajcc_pathologic_tumor_stage),
+    clinical_stage = factor(clinical_stage),
+    histological_type = factor(histological_type),
+    histological_grade = factor(histological_grade),
+    menopause_status = factor(menopause_status),
+    tumor_status = factor(tumor_status),
+    treatment_outcome_first_course = factor(treatment_outcome_first_course),
+    margin_status = factor(margin_status),
+    residual_tumor = factor(residual_tumor)
+  )
+
+# 4. Replace any remaining "#N/A" string values with NA
+df[df == "#N/A"] <- NA
+
+# 5. Add tumor group classification based on cancer type (using predefined get_group function)
+df$tumor_group <- sapply(df$type, get_group)
+
+# 6. Save a full cleaned dataset for downstream analyses
+df.all <- df
+
+# 7. Filter dataset for samples with defined cancer type and exclude normal tissues
+df.raw <- df %>% filter(!is.na(type) & sample_type != "Normal Tissue")
+```
+
+### ADO group
+```{r}
+library(dplyr)
+
+ado.group <- df.raw %>%
+  group_by(type) %>%
+  summarise(mean_ADO = mean(ADO, na.rm = TRUE)) %>%
+  mutate(
+    ADO_group = cut(
+      mean_ADO,
+      breaks = quantile(mean_ADO, probs = c(0, 1/3, 2/3, 1), na.rm = TRUE),
+      labels = c("Low", "Medium", "High"),
+      include.lowest = TRUE
+    )
+  )
+
+```
+
+
+### LGG
+```{r}
+library(ggplot2)
+
+# 1️⃣ 选择 LGG 样本
+lgg_idx <- df.raw$type == "LGG"
+lgg_df <- df.raw[lgg_idx, ]
+
+# 2️⃣ 绘图：箱线图
+ggplot(lgg_df, aes(x = histological_grade, y = ADO, fill = histological_grade)) +
+  geom_boxplot(outlier.shape = NA, alpha = 0.7) +  # 去掉离群点可选
+  geom_jitter(width = 0.2, alpha = 0.5) +         # 添加散点显示每个样本
+  theme_bw() +
+  labs(title = "Distribution of ADO in LGG samples",
+       x = "Histological Grade",
+       y = "ADO") +
+  theme(legend.position = "none")
+
+ggplot(lgg_df, aes(x = treatment_outcome_first_course, y = ADO, fill = treatment_outcome_first_course)) +
+   geom_boxplot(outlier.shape = NA, alpha = 0.7) +  # 去掉离群点可选
+  geom_jitter(width = 0.2, alpha = 0.5) +         # 添加散点显示每个样本
+  theme_bw() +
+  labs(title = "AJCC Pathologic Tumor Stage Distribution in LGG",
+       x = "Tumor Stage",
+       y = "Count") +
+  theme(legend.position = "none")
+```
+
+
+
+
+## 2.4 Correlation between ADO and other molecular scores
+```{r,eval=T}
+# Define a reusable scatter plot function
+plot_scatter <- function(data, xvar, yvar, xlab, ylab, title) {
+  ggplot(data, aes_string(x = xvar, y = yvar, color = "tumor_group")) +
+    geom_point(size = 0.6, alpha = 0.5) +
+    theme_minimal(base_size = 14) +
+    scale_color_manual(values= group_colors) +
+    labs(x = xlab, y = ylab, color = "Group", title = title) +
+    theme(panel.grid = element_blank(), legend.position = "right")
+}
+```
+
+```{r}
+# Scatter plot: ADO vs ROS score
+plot_scatter(df.all, "ADO", "ROSscore", "ADO expression", "ROS score", "ADO vs ROS score by tumor group")
+
+# Scatter plot: ADO vs TNF score
+plot_scatter(df.all, "ADO", "tnfscore", "ADO expression", "TNF score", "ADO vs TNF score by tumor group")
+
+# Scatter plot: ADO vs Hypoxia score
+plot_scatter(df.all, "ADO", "hypoxiascore", "ADO expression", "Hypoxia score", "ADO vs Hypoxia score by tumor group")
+
+# Scatter plot: ADO vs Immune score
+plot_scatter(df.all, "ADO", "immune_score", "ADO expression", "Immune score", "ADO vs Immune score by tumor group")
+
+# Scatter plot: ROS vs TNF
+plot_scatter(df.all, "ROSscore", "tnfscore", "ROS score", "TNF score", "ROS vs TNF score by tumor group")
+
+# Scatter plot: ROS vs Hypoxia
+plot_scatter(df.all, "ROSscore", "hypoxiascore", "ROS score", "Hypoxia score", "ROS vs Hypoxia score by tumor group")
+```
+
+```{r}
+# 计算每个type中的ADO和ROS score的Pearson相关性
+cor_by_type <- df.raw %>%
+  group_by(type) %>%
+  summarise(
+    n = n(),
+    cor = cor(ADO, ROSscore, use = "complete.obs", method = "pearson"),
+    p.value = cor.test(ADO, ROSscore)$p.value
+  ) %>%
+  arrange(desc(cor))  # 按相关性降序排序
+
+# 查看结果
+print(cor_by_type)
+
+cor_by_type$tumor_type<-sapply(cor_by_type$type,get_group)
+
+# 添加 tumor_type 信息
+df.raw$tumor_type <- sapply(df.raw$type, get_group)
+
+library(ggplot2)
+library(patchwork)
+
+plots <- lapply(unique(df.raw$tumor_type), function(tumor) {
+  ggplot(subset(df.raw, tumor_type == tumor),
+         aes(x = ADO, y = ROSscore, color = type)) +
+    geom_point(alpha = 0.4, size = 0.6) +
+    geom_smooth(method = "lm", se = FALSE, color = "black", size = 0.4) +
+    theme_bw(base_size = 12) +
+    labs(
+      title = paste("ADO vs ROSscore -", tumor),
+      x = "ADO Expression",
+      y = "ROS Score",
+      color = NULL   # 去掉legend标题
+    ) +
+    theme(
+      legend.position = "bottom",
+      legend.direction = "horizontal",
+      plot.title = element_text(hjust = 0.5)
+    )
+})
+
+# 拼接成网格
+wrap_plots(plots, ncol = 3)
+
+if(output=="T"){graph2ppt(file=paste0(ff,"/1_ADO_ROSlegend.pptx"),width=9,height=8)}
+
+
+ggplot(df.raw, aes(x = ADO, y = ROSscore,color=type)) +
+  geom_point(alpha = 0.4, size = 0.6, aes(color = type)) +
+  geom_smooth(method = "lm", se = FALSE, color = "black", size = 0.4) +
+  facet_wrap(~ tumor_type, scales = "free") +
+  theme_bw(base_size = 12) +
+  labs(title = "ADO vs ROSscore per tumor type",
+       x = "ADO Expression",
+       y = "ROS Score") +
+  theme(legend.position = "none")
+
+if(output=="T"){graph2ppt(file=paste0(ff,"/1_ADO_ROS.pptx"),width=7,height=6)}
+```
+
+### msigdb
+```{r,eval=F}
+library(msigdbr)
+library(dplyr)
+library(tidyr)
+library(purrr)
+library(tibble)
+
+# 1. 载入基因集
+msig_hallmark <- msigdbr(species = "Homo sapiens", category = "H")   # Hallmark
+# msig_reactome <- msigdbr(species = "Homo sapiens", category = "C2", subcategory = "REACTOME")  # Reactome
+# msig_gobp <- msigdbr(species = "Homo sapiens", category = "C5", subcategory = "BP")  # GO BP
+
+# 示例，焦亡基因集（根据 A novel defined pyroptosis-related gene signature for predicting the prognosis of ovarian cancer
+pyroptosis_genes <- c(
+  "AIM2", "CASP1", "CASP3", "CASP4", "CASP5", "CASP6", "CASP8", "CASP9", "ELANE", 
+  "GPX4", "GSDMA", "GSDMB", "GSDMC", "GSDMD", "GSDME", "IL18", "IL1B", "IL6", 
+  "NLRC4", "NLRP1", "NLRP2", "NLRP3", "NLRP6", "NLRP7", "NOD1", "NOD2", "PJVK", 
+  "PLCG1", "PRKACA", "PYCARD", "SCAF11", "TIRAP", "TNF"
+)
+
+# 示例，铁死亡FerrDb V2 driver基因列表的纯基因名向量
+ferroptosis_genes <- c("ACSL4", "ALOX15", "ALOX12", "ATG5", "ATG7", "CBS", "DPP4", "FANCD2", "FDFT1", 
+  "GCLM", "GPX4", "GSS", "HMOX1", "KEAP1", "MT1G", "NCOA4", "NFE2L2", "NFS1", 
+  "NUPR1", "PCBP1", "PRKAA1", "SLC3A2", "SLC7A11", "TFRC", "TFR2", "VPS35", "ZEB1")
+
+# 合并所有基因集，给每条加来源标记
+all_gs <- bind_rows(
+  msig_hallmark %>% mutate(gs_cat = "HALLMARK")
+  # msig_reactome %>% mutate(gs_cat = "REACTOME"),
+  # msig_gobp %>% mutate(gs_cat = "GOBP")
+) %>%
+  dplyr::select(gs_cat, gs_name = gs_name, gene_symbol = gene_symbol)
+
+pyro_df <- tibble(
+  gs_cat = "Pyroptosis",
+  gs_name = "PYROPTOSIS",
+  gene_symbol = pyroptosis_genes
+)
+
+ferro_df <- tibble(
+  gs_cat = "Ferroptosis",
+  gs_name = "FERROPTOSIS",
+  gene_symbol = ferroptosis_genes
+)
+
+tnf_df <- tibble(
+  gs_cat = "Custom TNF signature",
+  gs_name = "CUSTOM TNF SIGNATURE",
+  gene_symbol = pr2$combine
+)
+
+all_gs <- bind_rows(
+  all_gs,
+  pyro_df,
+  ferro_df,tnf_df
+)
+
+gs <- unique(all_gs$gs_name)
+ado_exp <- log_tpm[which(rownames(log_tpm)=="ADO"),]
+```
+
+
+```{r,eval=F}
+# score
+score.result<-data.frame(matrix(nrow=ncol(log_tpm),ncol=length(gs)))
+rownames(score.result) = colnames(log_tpm)
+colnames(score.result) = gs
+
+for(i in gs){
+  gl <- unique(all_gs$gene_symbol[which(all_gs$gs_name==i)])
+  score.result[,i] <- simpleScore(rankData, upSet = gl)$TotalScore
+} 
+```
+
+
+```{r,eval=F}
+# 1. 计算cor.test结果，获得cor和p-value
+res_list <- apply(score.result, 2, function(gset_score) {
+  test <- cor.test(gset_score, ado_exp, method = "pearson")
+  c(correlation = as.numeric(test$estimate), p_value = test$p.value)
+})
+
+# 转成data.frame
+res_df <- as.data.frame(t(res_list))
+res_df$gene_set <- rownames(res_df)
+rownames(res_df) <- NULL
+
+# 按相关系数排序
+res_df <- res_df %>% dplyr::arrange(desc(correlation))
+
+# 2. 画条形图，显示相关系数，颜色根据正负分布
+
+library(ggplot2)
+res_df$gene_set_short <- gsub("^HALLMARK_", "", res_df$gene_set)
+
+ggplot(res_df, aes(x = reorder(gene_set_short, correlation), y = correlation, fill = correlation > 0)) +
+  geom_bar(stat = "identity") +
+  coord_flip() +
+  scale_fill_manual(name = "Positive Correlation", values = c("TRUE" = "firebrick", "FALSE" = "steelblue")) +
+  labs(title = "Correlation between ADO expression and Gene Set Scores",
+       x = "Gene Set",
+       y = "Pearson Correlation") +
+  theme_minimal(base_size = 14) +
+  theme(
+    legend.position = "top",
+    axis.text.y = element_text(size = 8),   # y轴文字大小，横着就是通路名
+    axis.text.x = element_text(size = 10)
+  )
+
+if(output=="T"){graph2ppt(file=paste0(ff,"/5_ADO_hallmark_cor.pptx"),width=8.1,height=7)}
+```
+
+
+#### each type
+```{r,eval=F}
+# 确认：
+# score.result 行名是样本，列名是你给的基因集名称
+# ado_exp 是与 score.result 样本顺序一致的向量
+# meta.tab$type 与 score.result 行顺序一致
+
+# 初始化结果矩阵
+tumor_types <- unique(meta.tab$type)
+gene_sets <- colnames(score.result)
+cor.result <- matrix(NA, nrow = length(tumor_types), ncol = length(gene_sets),
+                     dimnames = list(tumor_types, gene_sets))
+
+# 计算相关系数
+for (t in tumor_types) {
+  # 取当前肿瘤类型样本索引
+  idx <- which(meta.tab$type == t)
+  
+  # 取样本对应的ADO表达和基因集得分
+  ado_sub <- ado_exp[idx]
+  score_sub <- score.result[idx, , drop = FALSE]
+  
+  # 计算每个基因集和ADO的pearson相关系数
+  cor_vec <- apply(score_sub, 2, function(gset_score) {
+    cor(gset_score, ado_sub, method = "pearson")
+  })
+  
+  # 填充结果
+  cor.result[t, ] <- cor_vec
+}
+
+# 转为data.frame方便查看和保存
+cor.result.df <- as.data.frame(cor.result)
+
+# 查看前6行
+head(cor.result.df)
+```
+
+```{r,eval=F}
+library(ComplexHeatmap)
+library(circlize)
+
+# 假设 cor.result.df 是 行=肿瘤类型，列=通路 的相关系数数据框
+# 先转置矩阵，变成 行=通路，列=肿瘤类型
+mat <- t(as.matrix(cor.result.df))
+
+# ---- 构建列注释 ----
+# 这里列是肿瘤类型，对应原来的 cor.result.df 的列名
+tumor_types <- colnames(mat)
+
+# 示例免疫类型定义（根据你给的）
+immune_type <- rep("Other", length(tumor_types))
+names(immune_type) <- tumor_types
+immune_type[tumor_types %in% c("KIRC","MESO","PAAD","LUAD","SARC","STAD","HNSC","LUSC")] <- "Hot"
+immune_type[tumor_types %in% c("DLBC","LAML","THYM","TGCT")] <- "TILrich"
+immune_type[tumor_types %in% c("GBM","KIRP","BRCA","SKCM","CHOL","ESCA","BLCA","CESC","OV","LIHC","UCEC","COAD","READ","THCA")] <- "Quiet"
+immune_type[tumor_types %in% c("LGG","ACC","UCS","PRAD","KICH","PCPG","UVM")] <- "Cold"
+
+# 假设你已经有这三个函数或数据框可以获取对应信息：
+# tumor_group <- sapply(tumor_types, get_group)  # 根据肿瘤类型得到组别
+# tnf_group_vec <- TNFgroup_df$TNFgroup[match(tumor_types, TNFgroup_df$tumor)]
+# survival_vec <- tnf_effect_df$tnf_effect[match(tumor_types, tnf_effect_df$tumor_type)]
+
+# 这里用示例占位符替代，请换成你实际数据
+tumor_group <- sapply(tumor_types, get_group)
+ado_vec <- ado.group$ADO_group[match(tumor_types,ado.group$type)]
+
+# 构建注释数据框
+col_anno_df <- data.frame(
+  immune_type = immune_type,
+  tumor_group = tumor_group,
+  ADO = ado_vec,
+  row.names = tumor_types,
+  stringsAsFactors = FALSE
+)
+
+# 注释颜色定义（请根据你实际定义替换）
+col_colors <- list(
+  immune_type = c(Hot = "purple", TILrich = "tomato", Quiet = "#3CB371", Cold = "blue", Other = "lightgrey"),
+  tumor_group = group_colors,
+  TNFgroup = tnf_colors,
+  ADO = ado_colors
+)
+
+# 创建列注释对象
+col_anno <- HeatmapAnnotation(df = col_anno_df, col = col_colors)
+
+rownames(mat) <- sub("^HALLMARK_", "", rownames(mat))
+
+# ---- 绘制热图 ----
+Heatmap(
+  mat,
+  name = "Pearson\nCorrelation",
+  col = colorRamp2(c(-1, 0, 1), c("blue", "white", "red")),
+  cluster_rows = TRUE,
+  cluster_columns = TRUE,
+  show_row_names = TRUE,
+  show_column_names = TRUE,
+  top_annotation = col_anno,
+  row_names_gp = gpar(fontsize = 10),
+  column_names_gp = gpar(fontsize = 10),
+  heatmap_legend_param = list(title = "Correlation")
+)
+
+if(output=="T"){graph2ppt(file=paste0(ff,"/5_ADO_pathway_project.pptx"),width=8,height=8)}
+```
+
+
+```{r,eval=F}
+selected_types <- c("GBM", "LGG", "LIHC", "UCEC", "KIRC", "UVM", "PRAD")
+
+# 筛选矩阵列
+mat_sub <- mat[, colnames(mat) %in% selected_types]
+
+# 创建列注释对象
+col_anno <- HeatmapAnnotation(df = col_anno_df[which(rownames(col_anno_df)%in%selected_types),], col = col_colors)
+
+# ---- 绘制热图 ----
+Heatmap(
+  mat_sub,
+  name = "Pearson\nCorrelation",
+  col = colorRamp2(c(-1, 0, 1), c("blue", "white", "red")),
+  cluster_rows = TRUE,
+  cluster_columns = TRUE,
+  show_row_names = TRUE,
+  show_column_names = TRUE,
+  top_annotation = col_anno,
+  row_names_gp = gpar(fontsize = 10),
+  column_names_gp = gpar(fontsize = 10),
+  heatmap_legend_param = list(title = "Correlation")
+)
+```
+
+
+# 3. N-cysteine Proteins Correlation Analysis with ADO
+## 3.1 Load and Annotate N-cysteine Related Gene Sets
+```{r}
+# Load list of N-cysteine containing proteins
+Ncys <- read.csv(paste0(path, "/../2021TNF/Data/2023ADO2/Ncys_human.csv"))[,-1]
+
+# Extract and clean gene names
+gene_list <- Ncys$Gene.Names
+gene_split <- unlist(strsplit(gene_list, " "))
+gene_split <- toupper(gene_split[gene_split != ""])
+
+# Define gene sets related to ADO function and redox biology
+ado_substrate     <- c("RGS4", "RGS5", "RGS16", "IL32", "ACAD10")
+polyamine_genes   <- c("PAOX", "SAT1", "AMD1", "ODC1")
+proline_genes     <- c("PRODH", "PYCR1", "PYCR2")
+redox_genes       <- c("GCLC", "GCLM", "GPX1", "SOD1")
+asns_gene         <- c("ASNS")
+cyspro            <- gene_split
+
+# Combine all gene categories into annotation dataframe
+anno_list <- list(
+  "ADO substrate" = ado_substrate,
+  "Polyamine metabolism" = polyamine_genes,
+  "Proline metabolism" = proline_genes,
+  "Redox" = redox_genes,
+  "ROS" = pr2$ROS,
+  "N-cys" = cyspro
+)
+
+anno_df <- do.call(rbind, lapply(names(anno_list), function(category) {
+  data.frame(Gene = toupper(anno_list[[category]]), Group = category, stringsAsFactors = FALSE)
+}))
+
+# Collect all unique genes of interest
+ado_related_genes <- unique(toupper(c(
+  ado_substrate, polyamine_genes, proline_genes,
+  redox_genes, asns_gene, cyspro, pr2$ROS
+)))
+ado_gene <- "ADO"
+```
+
+## 3.2 Correlation Analysis: ADO vs Related Genes
+This part evaluates Pearson correlation between ADO expression and each gene in the defined gene sets across TCGA samples.
+```{r}
+# Filter for genes available in the expression matrix
+all_genes <- unique(c(ado_gene, ado_related_genes))
+available_genes <- intersect(rownames(exp), all_genes)
+missing_genes <- setdiff(all_genes, rownames(exp))
+
+cat("Found", length(available_genes), "genes. Missing:", paste(missing_genes, collapse = ", "), "\n")
+
+# Subset expression data
+exp_sub <- exp[available_genes, ]
+ado_expr <- as.numeric(exp_sub[ado_gene, ])
+
+# Initialize correlation results table
+cor_results <- data.frame(
+  Gene = character(),
+  Correlation = numeric(),
+  P.value = numeric(),
+  stringsAsFactors = FALSE
+)
+
+# Compute Pearson correlation between ADO and each target gene
+for (gene in setdiff(rownames(exp_sub), ado_gene)) {
+  gene_expr <- as.numeric(exp_sub[gene, ])
+  cor_test <- cor.test(ado_expr, gene_expr, method = "pearson")
+  cor_results <- rbind(cor_results, data.frame(
+    Gene = gene,
+    Correlation = cor_test$estimate,
+    P.value = cor_test$p.value
+  ))
+}
+
+# Rank genes by absolute correlation value
+cor_results <- cor_results[order(-abs(cor_results$Correlation)), ]
+
+# Preview top results
+head(cor_results)
+
+# Optional export
+# write.csv(cor_results, file = "ado_correlation_results.csv", row.names = FALSE)
+```
+
+## 3.3 Visualization of ADO-Correlated Genes
+This section visualizes genes whose expression is significantly correlated with ADO, using bar plots and volcano plots.
+
+### 3.3.1 Barplot of Highly Correlated Genes
+```{r}
+# Filter for highly correlated genes with ADO
+high_cor <- cor_results %>%
+  filter(abs(Correlation) > 0.1 & P.value < 0.05)
+
+# Bar plot: sorted by correlation value
+ggplot(high_cor, aes(x = reorder(Gene, Correlation), y = Correlation, fill = Correlation > 0)) +
+  geom_bar(stat = "identity") +
+  coord_flip() +
+  scale_fill_manual(values = c("blue", "red")) +
+  labs(
+    title = "Genes Positively or Negatively Correlated with ADO",
+    x = "Gene",
+    y = "Pearson Correlation"
+  ) +
+  theme_minimal(base_size = 14)
+
+```
+
+### 3.3.2 Volcano Plot: Correlation vs Significance
+
+```{r}
+# Create significance indicator
+cor_results$Significant <- ifelse(
+  abs(cor_results$Correlation) > 0.1 & cor_results$P.value < 0.05,
+  "Yes", "No"
+)
+
+# Volcano plot: correlation vs -log10(p-value)
+ggplot(cor_results, aes(x = Correlation, y = -log10(P.value), color = Significant)) +
+  geom_point(alpha = 0.7) +
+  geom_vline(xintercept = c(-0.6, 0.6), linetype = "dashed", color = "gray") +
+  geom_hline(yintercept = -log10(0.05), linetype = "dashed", color = "gray") +
+  scale_color_manual(values = c("No" = "gray", "Yes" = "red")) +
+  labs(
+    title = "Volcano Plot of ADO Correlation with Genes",
+    x = "Pearson Correlation with ADO",
+    y = "-log10(p-value)"
+  ) +
+  theme_minimal(base_size = 14)
+
+```
+
+## 3.4 Tumor-Type-Specific Correlation Analysis
+In this section, Pearson correlations between ADO and relevant genes are computed within each tumor type. The results are summarized in a correlation heatmap.
+
+### 3.4.1 Compute Per-Tumor Correlation Matrix
+```{r}
+# Initialize empty correlation matrix
+types <- unique(meta.tab$type)
+genes <- setdiff(rownames(exp_sub), ado_gene)
+
+cor_mat <- matrix(NA, nrow = length(genes), ncol = length(types),
+                  dimnames = list(genes, types))
+
+# Calculate correlations by tumor type
+for (tp in types) {
+  sample_ids <- rownames(meta.tab)[meta.tab$type == tp]
+  sample_ids <- intersect(sample_ids, colnames(exp_sub))
+  
+  exp_type <- exp_sub[, sample_ids, drop = FALSE]
+
+  if (length(sample_ids) >= 3) {
+    ado_expr <- as.numeric(exp_type[ado_gene, ])
+    
+    for (gene in genes) {
+      gene_expr <- as.numeric(exp_type[gene, ])
+      if (sd(gene_expr) != 0 && sd(ado_expr) != 0) {
+        cor_val <- cor(ado_expr, gene_expr, method = "pearson")
+        cor_mat[gene, tp] <- cor_val
+      }
+    }
+  }
+}
+```
+
+### 3.4.2 Prepare Annotations for Heatmap
+```{r,eval=F}
+# Row annotation: gene type
+gene_type_vec <- anno_df$Group[match(rownames(cor_mat), anno_df$Gene)]
+gene_anno <- rowAnnotation(
+  gene_type = gene_type_vec,
+  col = list(gene_type = structure(
+    RColorBrewer::brewer.pal(length(unique(gene_type_vec)), "Set3"),
+    names = unique(gene_type_vec)
+  )),
+  show_legend = TRUE
+)
+
+# Column annotation: immune type, tumor group, TNF group, survival
+immune_type <- setNames(rep("Other", ncol(cor_mat)), colnames(cor_mat))
+immune_type[colnames(cor_mat) %in% c("KIRC","MESO","PAAD","LUAD","SARC","STAD","HNSC","LUSC")] <- "Hot"
+immune_type[colnames(cor_mat) %in% c("DLBC","LAML","THYM","TGCT")] <- "TILrich"
+immune_type[colnames(cor_mat) %in% c("GBM","KIRP","BRCA","SKCM","CHOL","ESCA","BLCA","CESC","OV","LIHC","UCEC","COAD","READ","THCA")] <- "Quiet"
+immune_type[colnames(cor_mat) %in% c("LGG","ACC","UCS","PRAD","KICH","PCPG","UVM")] <- "Cold"
+
+# Additional tumor annotations
+tumor_group <- sapply(colnames(cor_mat), get_group)
+# tnf_group_vec <- TNFgroup_df$TNFgroup[match(colnames(cor_mat), TNFgroup_df$tumor)]
+survival_vec <- tnf_effect_df$tnf_effect[match(colnames(cor_mat), tnf_effect_df$tumor_type)]
+
+# Combine column annotations
+col_anno_df <- data.frame(
+  immune_type = immune_type,
+  tumor_group = tumor_group,
+  # TNFgroup = tnf_group_vec,
+  Survival = survival_vec,
+  row.names = colnames(cor_mat)
+)
+
+# Define annotation colors
+col_colors <- list(
+  immune_type = c(Hot = "purple", TILrich = "tomato", Quiet = "#3CB371", Cold = "blue", Other = "lightgrey"),
+  tumor_group = group_colors,
+  TNFgroup = tnf_colors,
+  Survival = c(
+    "TNF beneficial (sig)" = "#17c25f",
+    "TNF adverse (sig)" = "#c21717",
+    "TNF beneficial (ns)" = "#a5e3bd",
+    "TNF adverse (ns)" = "#e5a5a5"
+  )
+)
+
+# Create column annotation object
+col_anno <- HeatmapAnnotation(df = col_anno_df, col = col_colors)
+
+```
+
+
+### 3.4.3 Draw Correlation Heatmap
+```{r,eval=F}
+# Final correlation heatmap
+Heatmap(cor_mat,
+        name = "Correlation",
+        right_annotation = gene_anno,
+        top_annotation = col_anno,
+        cluster_rows = TRUE,
+        cluster_columns = TRUE,
+        show_row_names = TRUE,
+        show_column_names = TRUE,
+        row_names_gp = gpar(fontsize = 8),
+        column_names_gp = gpar(fontsize = 8))
+
+```
+
+
+## 3.5 Correlation Analysis: ADO Expression and Other Genes
+In this section, we investigate genes that are significantly correlated with ADO expression across all TCGA samples. We compute the Pearson correlation coefficient between ADO and each gene, and filter for significantly correlated genes using the threshold of |correlation| > 0.5 and p-value < 0.05.
+
+### 3.5.1 Correlation Calculation and Visualization
+The following code calculates correlations and visualizes the top significantly correlated genes with ADO expression using a bar plot:
+
+```{r}
+ado_expr <- as.numeric(exp["ADO", ])
+
+# Compute Pearson correlation between ADO and all genes
+cor_results <- apply(exp, 1, function(gene_expr) {
+  test <- cor.test(ado_expr, as.numeric(gene_expr), method = "pearson")
+  c(cor = test$estimate, p.value = test$p.value)
+})
+
+# Convert to data frame
+cor_df <- data.frame(
+  Gene = rownames(exp),
+  Correlation = cor_results[1, ],
+  P.value = cor_results[2, ],
+  stringsAsFactors = FALSE
+)
+
+# Sort by absolute correlation
+cor_df <- cor_df[order(-abs(cor_df$Correlation)), ]
+if(output=="T"){write.csv(cor_df,paste0(tf,"/3_Cortab_TCGA_ADO.csv"))}
+
+
+# Filter significantly correlated genes
+cor_signif <- subset(cor_df, P.value < 0.05 & abs(Correlation) > 0.5)
+cor_signif <- cor_signif %>% filter(Gene != "ADO")
+
+# Barplot of top significant correlations
+ggplot(data = cor_signif, aes(x = reorder(Gene, Correlation), y = Correlation, fill = P.value)) +
+  geom_col() +
+  coord_flip() +
+  scale_fill_gradient(low = "red", high = "blue", name = "P-value") +
+  labs(x = "Gene", y = "Correlation with ADO", title = "Significant Correlations with ADO") +
+  theme_minimal()
+
+```
+
+
+### 3.5.2 KEGG Pathway Enrichment of Positively Correlated Genes
+Next, we identify genes positively correlated with ADO, map them to Entrez IDs, and perform KEGG pathway enrichment analysis to explore their functional associations.
+
+```{r}
+# Extract positively correlated genes
+pos_genes <- cor_signif %>% filter(Correlation > 0) %>% pull(Gene)
+
+if(length(pos_genes) > 0){
+  # Convert SYMBOL to Entrez ID
+  entrez_ids <- bitr(pos_genes, fromType = "SYMBOL", toType = "ENTREZID", OrgDb = org.Hs.eg.db)
+
+  if(nrow(entrez_ids) > 0){
+    # Perform KEGG enrichment
+    kegg_res <- enrichKEGG(gene = entrez_ids$ENTREZID, organism = "hsa", pvalueCutoff = 0.05)
+    
+    if(!is.null(kegg_res) && nrow(kegg_res) > 0){
+      dotplot(kegg_res, showCategory = 10) + ggtitle("KEGG Enrichment of Top Positive Genes")
+    } else {
+      message("No significant KEGG enrichment found.")
+    }
+  } else {
+    message("No Entrez ID mapped for input genes.")
+  }
+} else {
+  message("No positively correlated genes found.")
+}
+
+```
+
+### 3.5.3 Scatter Plots of Top Correlated Genes
+Below we show scatter plots between ADO expression and the top 5 significantly correlated genes (excluding ADO). Samples with extremely high ADO values (ADO > 1000) are filtered out to improve visualization.
+```{r}
+top5_genes <- head(cor_signif$Gene, 6)
+top5_genes <- top5_genes[top5_genes != "ADO"]
+
+for (gene in top5_genes) {
+  df <- data.frame(
+    ADO = ado_expr,
+    GeneExpr = as.numeric(exp[gene, ])
+  )
+
+  df_filtered <- df[df$ADO <= 1000, ]
+
+  p <- ggplot(df_filtered, aes(x = GeneExpr, y = ADO)) +
+    geom_point() +
+    geom_smooth(method = "lm") +
+    ggtitle(paste("ADO vs", gene, "(filtered ADO ≤ 1000)")) +
+    xlab(paste(gene, "expression")) +
+    ylab("ADO expression")
+
+  print(p)
+}
+```
+
+
+## 3.6 Linear Modeling: Predicting ADO Expression from Gene Expression
+This section uses linear regression to model ADO gene expression based on the expression of individual genes across TCGA samples. The goal is to identify genes whose expression levels can significantly explain the variation in ADO expression.
+
+What This Analysis Tells Us:
+R² (R-squared): The proportion of variance in ADO expression explained by the gene. Higher values mean better predictive power.
+
+P-value: The statistical significance of the gene's effect in the model. A smaller p-value suggests a stronger relationship.
+
+### 3.6.1 Fit Linear Models: ADO ~ Gene + Sample Type
+We use a multiple linear model where ADO is regressed on individual gene expression and the meta.tab$type covariate (e.g., tumor vs normal).
+```{r,eval=F}
+ado_expr <- as.numeric(exp["ADO", ])
+names(ado_expr) <- colnames(exp)
+
+lm_results <- data.frame(
+  Gene = character(),
+  R2 = numeric(),
+  P.value = numeric(),
+  stringsAsFactors = FALSE
+)
+
+for (gene in rownames(exp)) {
+  if (gene == "ADO") next
+  model <- lm(ado_expr ~ as.numeric(exp[gene, ]) + meta.tab$type)
+  r2 <- summary(model)$r.squared
+  p <- summary(model)$coefficients[2, 4]
+  lm_results <- rbind(lm_results, data.frame(Gene = gene, R2 = r2, P.value = p))
+}
+```
+
+#### Chromosome location
+```{r, eval=FALSE}
+library(org.Hs.eg.db)
+library(AnnotationDbi)
+library(dplyr)
+
+lm_results$Gene <- toupper(lm_results$Gene)
+
+gene_anno <- AnnotationDbi::select(
+  org.Hs.eg.db,
+  keys = unique(lm_results$Gene),
+  keytype = "SYMBOL",
+  columns = c("ENTREZID", "CHR", "CHRLOC", "CHRLOCEND", "MAP")
+) %>%
+  rename(Gene = SYMBOL, CYTOBAND = MAP) %>%
+  distinct()
+
+lm_results <- lm_results %>%
+  left_join(gene_anno, by = "Gene")
+```
+
+
+#### Cancer type-specific correlation analysis
+To further investigate whether the associations identified in the pan-cancer analysis were driven by differences between tumour types, we performed cancer type-specific correlation analyses. Spearman's rank correlation was calculated between ADO expression and each candidate gene separately within each tumour type. Only tumour types with at least 10 samples were included. P-values were adjusted for multiple testing using the Benjamini–Hochberg method within each tumour type. This analysis aimed to assess whether the observed associations were consistently maintained within individual tumour types, independently of differences in gene expression across cancer types.
+
+```{r,eval=FALSE}
+library(dplyr)
+
+tumor_types <- unique(meta.tab$type)
+
+lm_results_tumor <- data.frame()
+
+for (tumor in tumor_types) {
+
+  idx <- which(meta.tab$type == tumor)
+
+  ado_sub <- ado_expr[idx]
+
+  for (gene in rownames(exp)) {
+
+    if (gene == "ADO") next
+
+    gene_expr <- as.numeric(exp[gene, idx])
+
+    valid <- complete.cases(ado_sub, gene_expr)
+
+    if (sum(valid) < 10) next
+
+    res <- cor.test(
+      ado_sub[valid],
+      gene_expr[valid],
+      method = "spearman"
+    )
+
+    lm_results_tumor <- rbind(
+      lm_results_tumor,
+      data.frame(
+        Gene = gene,
+        Tumor = tumor,
+        N = sum(valid),
+        Rho = as.numeric(res$estimate),
+        P.value = res$p.value
+      )
+    )
+  }
+}
+
+# Multiple testing correction within each tumour type
+lm_results_tumor <- lm_results_tumor %>%
+  group_by(Tumor) %>%
+  mutate(FDR = p.adjust(P.value, method = "BH")) %>%
+  ungroup()
+```
+
+##### 1. significant genes
+```{r}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(forcats)
+
+# 1. Filter significant associations
+sig_results <- lm_results_tumor %>%
+  filter(FDR < 0.05) %>%
+  arrange(Tumor, FDR)
+
+# Number of significant associations
+nrow(sig_results)
+
+# Number of significant genes in each tumour type
+sig_summary_tumor <- sig_results %>%
+  group_by(Tumor) %>%
+  summarise(
+    N_significant = n(),
+    N_positive = sum(Rho > 0),
+    N_negative = sum(Rho < 0),
+    Median_Rho = median(Rho),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(N_significant))
+
+sig_summary_tumor
+```
+
+##### 2. statistics
+跨癌种综合统计
+统计显著次数，还要考虑相关方向。
+例如：
+- DPM1 在 UCEC 中显著正相关；
+- 如果在其他癌种中也显著正相关，说明这种关联可能具有一定的跨癌种一致性；
+- 如果有些癌种正相关，有些癌种负相关，则说明这种关联可能具有癌种特异性。
+```{r}
+# Summarise associations across tumour types
+gene_summary <- sig_results %>%
+  group_by(Gene) %>%
+  summarise(
+    N_tumours = n_distinct(Tumor),
+    N_positive = sum(Rho > 0),
+    N_negative = sum(Rho < 0),
+    Mean_Rho = mean(Rho),
+    Median_Rho = median(Rho),
+    Mean_abs_Rho = mean(abs(Rho)),
+    Median_abs_Rho = median(abs(Rho)),
+    Tumours = paste(unique(Tumor), collapse = ", "),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    Direction_consistency = pmax(N_positive, N_negative) / N_tumours
+  ) %>%
+  arrange(desc(N_tumours), desc(Direction_consistency))
+
+gene_summary
+```
+
+##### 3. Bubble plot
+不同癌种的显著相关基因
+- X 轴：Tumour type
+- Y 轴：Gene
+- 点的大小：|Spearman rho|
+- 点的颜色：相关方向
+- 只显示 FDR < 0.05 的结果
+```{r}
+# Select genes with significant associations
+top_genes <- gene_summary %>%
+  filter(N_tumours >= 2) %>%
+  pull(Gene)
+
+plot_data <- sig_results %>%
+  filter(Gene %in% top_genes) %>%
+  mutate(
+    Gene = factor(
+      Gene,
+      levels = gene_summary %>%
+        filter(Gene %in% top_genes) %>%
+        arrange(Mean_Rho) %>%
+        pull(Gene)
+    ),
+    Tumor = factor(
+      Tumor,
+      levels = sig_summary_tumor %>%
+        arrange(desc(N_significant)) %>%
+        pull(Tumor)
+    )
+  )
+
+p1 <- ggplot(
+  plot_data,
+  aes(
+    x = Tumor,
+    y = Gene,
+    size = abs(Rho),
+    color = Rho
+  )
+) +
+  geom_point(alpha = 0.85) +
+  scale_color_gradient2(
+    low = "#2166AC",
+    mid = "white",
+    high = "#B2182B",
+    midpoint = 0
+  ) +
+  scale_size_continuous(
+    range = c(1.5, 7)
+  ) +
+  labs(
+    title = "Cancer type-specific ADO correlations",
+    subtitle = "Significant associations (FDR < 0.05)",
+    x = "Tumour type",
+    y = "Gene",
+    color = "Spearman rho",
+    size = "|rho|"
+  ) +
+  theme_bw() +
+  theme(
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1
+    ),
+    axis.text.y = element_text(size = 7),
+    panel.grid.minor = element_blank()
+  )
+
+p1
+```
+
+
+
+##### 4. Bar plot
+哪些基因在多个癌种中重复显著？
+```{r}
+p2 <- gene_summary %>%
+  filter(N_tumours >= 2) %>%
+  slice_max(
+    order_by = N_tumours,
+    n = 30
+  ) %>%
+  ggplot(
+    aes(
+      x = reorder(Gene, N_tumours),
+      y = N_tumours,
+      fill = Direction_consistency
+    )
+  ) +
+  geom_col() +
+  coord_flip() +
+  scale_fill_gradient(
+    low = "#FEE8C8",
+    high = "#E34A33"
+  ) +
+  labs(
+    title = "Genes consistently associated with ADO across tumour types",
+    x = "Gene",
+    y = "Number of tumour types",
+    fill = "Direction\nconsistency"
+  ) +
+  theme_bw()
+
+p2
+```
+
+
+##### 5. focus on NRBF2、REEP3、CSTF2T
+这是回应评审意见最重要的部分。
+
+不要只看显著结果，也要检查这几个基因在每个癌种中的相关系数，包括不显著的结果。
+```{r}
+key_genes <- c(
+  "NRBF2",
+  "REEP3",
+  "CSTF2T",
+  "TFAM",
+  "JMJD1C",
+  "VPS26A",
+  "PARG",
+  "KIFBP"
+)
+
+key_results <- lm_results_tumor %>%
+  filter(Gene %in% key_genes) %>%
+  arrange(Gene, FDR)
+
+key_results
+
+p3 <- key_results %>%
+  ggplot(
+    aes(
+      x = Tumor,
+      y = Gene,
+      fill = Rho
+    )
+  ) +
+  geom_tile(color = "white") +
+  geom_text(
+    aes(
+      label = ifelse(FDR < 0.05, "*", "")
+    ),
+    size = 5
+  ) +
+  scale_fill_gradient2(
+    low = "#2166AC",
+    mid = "white",
+    high = "#B2182B",
+    midpoint = 0
+  ) +
+  labs(
+    title = "Cancer type-specific correlations of selected ADO-associated genes",
+    subtitle = "* FDR < 0.05",
+    x = "Tumour type",
+    y = "Gene",
+    fill = "Spearman rho"
+  ) +
+  theme_bw() +
+  theme(
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1
+    )
+  )
+
+p3
+```
+
+##### 6. meta analysis
+```{r}
+library(dplyr)
+library(metafor)
+
+# Random-effects meta-analysis for all genes
+meta_results_all <- lm_results_tumor %>%
+  filter(N >= 10, is.finite(Rho)) %>%
+  mutate(
+    # Fisher's z transformation
+    yi = atanh(pmax(pmin(Rho, 0.9999), -0.9999)),
+    vi = 1 / (N - 3)
+  ) %>%
+  group_by(Gene) %>%
+  group_modify(~ {
+
+    # At least two tumour types are required
+    if (nrow(.x) < 2) {
+      return(data.frame(
+        N_tumours = nrow(.x),
+        Pooled_Rho = NA_real_,
+        CI_lower = NA_real_,
+        CI_upper = NA_real_,
+        P_value = NA_real_,
+        I2 = NA_real_,
+        Tau2 = NA_real_
+      ))
+    }
+
+    fit <- rma(
+      yi = .x$yi,
+      vi = .x$vi,
+      method = "REML"
+    )
+
+    data.frame(
+      N_tumours = nrow(.x),
+      Pooled_Rho = tanh(as.numeric(fit$b)),
+      CI_lower = tanh(fit$ci.lb),
+      CI_upper = tanh(fit$ci.ub),
+      P_value = fit$pval,
+      I2 = fit$I2,
+      Tau2 = fit$tau2
+    )
+  }) %>%
+  ungroup() %>%
+  mutate(
+    FDR = p.adjust(P_value, method = "BH")
+  ) %>%
+  arrange(FDR)
+
+gene_consistency <- lm_results_tumor %>%
+  group_by(Gene) %>%
+  summarise(
+    N_positive = sum(Rho > 0, na.rm = TRUE),
+    N_negative = sum(Rho < 0, na.rm = TRUE),
+    N_sig_positive = sum(Rho > 0 & FDR < 0.05, na.rm = TRUE),
+    N_sig_negative = sum(Rho < 0 & FDR < 0.05, na.rm = TRUE),
+    N_sig_tumours = sum(FDR < 0.05, na.rm = TRUE),
+    Direction_consistency = max(
+      sum(Rho > 0, na.rm = TRUE),
+      sum(Rho < 0, na.rm = TRUE)
+    ) / n(),
+    .groups = "drop"
+  )
+
+# Combine meta-analysis and consistency results
+meta_results_all <- meta_results_all %>%
+  left_join(gene_consistency, by = "Gene") %>%
+  arrange(FDR)
+
+# Significant genes
+meta_sig <- meta_results_all %>%
+  filter(FDR < 0.05)
+
+# Number of genes analysed
+nrow(meta_results_all)
+
+# Number of significant genes
+nrow(meta_sig)
+
+# Top 30 genes
+head(meta_results_all, 30)
+```
+
+##### 7. Chromosome
+```{r}
+library(AnnotationDbi)
+library(org.Hs.eg.db)
+library(dplyr)
+
+gene_anno <- AnnotationDbi::select(
+  org.Hs.eg.db,
+  keys = unique(meta_results_all$Gene),
+  keytype = "SYMBOL",
+  columns = c(
+    "ENTREZID",
+    "CHR",
+    "CHRLOC",
+    "CHRLOCEND",
+    "MAP"
+  )
+) %>%
+  dplyr::rename(
+    Gene = SYMBOL,
+    CYTOBAND = MAP
+  ) %>%
+  distinct()
+
+meta_results_annotated <- meta_results_all %>%
+  left_join(gene_anno, by = "Gene")
+
+meta_results_annotated <- meta_results_annotated %>%
+  mutate(
+    CHR = paste0("chr", CHR),
+    CHR_START = abs(CHRLOC),
+    CHR_END = abs(CHRLOCEND),
+    GENE_LOCATION = paste0(
+      CHR, ":",
+      pmin(CHR_START, CHR_END),
+      "-",
+      pmax(CHR_START, CHR_END)
+    )
+  ) %>%
+  relocate(
+    Gene,
+    CHR,
+    CYTOBAND,
+    CHR_START,
+    CHR_END,
+    GENE_LOCATION
+  )
+
+meta_results_annotated <- meta_results_annotated %>%
+  dplyr::distinct(Gene, .keep_all = TRUE)
+```
+
+
+
+##### 8. visulize
+```{r}
+library(dplyr)
+library(ggplot2)
+library(forcats)
+
+plot_data <- meta_results_annotated %>%
+  filter(
+    !is.na(Pooled_Rho),
+    !is.na(CI_lower),
+    !is.na(CI_upper),
+    FDR < 0.05
+  ) %>%
+  mutate(
+    Gene_label = paste0(
+      Gene, " (", CHR, ", ", CYTOBAND, ")"
+    ),
+    Gene_label = fct_reorder(Gene_label, Pooled_Rho)
+  )
+
+p_forest <- ggplot(
+  plot_data,
+  aes(
+    x = Pooled_Rho,
+    y = Gene_label,
+    color = FDR < 0.05
+  )
+) +
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    color = "grey50"
+  ) +
+  geom_errorbar(
+    aes(
+      xmin = CI_lower,
+      xmax = CI_upper
+    ),
+    orientation = "y",
+    width = 0.25,
+    linewidth = 0.5
+  ) +
+  geom_point(size = 2.5) +
+  scale_color_manual(
+    values = c(
+      "TRUE" = "#D73027",
+      "FALSE" = "grey60"
+    )
+  ) +
+  labs(
+    title = "Pan-cancer meta-analysis of ADO-associated genes",
+    subtitle = "Random-effects model; 95% confidence intervals",
+    x = "Pooled Spearman correlation",
+    y = "Gene (Chromosome, Cytoband)",
+    color = "FDR < 0.05"
+  ) +
+  theme_bw() +
+  theme(
+    axis.text.y = element_text(size = 7),
+    panel.grid.minor = element_blank(),
+    legend.position = "none"
+  )
+
+p_forest
+```
+
+
+```{r}
+plot_top30 <- plot_data %>%
+  slice_min(
+    order_by = FDR,
+    n = 30
+  )
+
+p_top30 <- ggplot(
+  plot_top30,
+  aes(
+    x = Pooled_Rho,
+    y = fct_reorder(Gene_label, Pooled_Rho)
+  )
+) +
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    color = "grey50"
+  ) +
+  geom_errorbar(
+    aes(
+      xmin = CI_lower,
+      xmax = CI_upper
+    ),
+    orientation = "y",
+    width = 0.25
+  ) +
+  geom_point(
+    aes(color = Pooled_Rho),
+    size = 3
+  ) +
+  scale_color_gradient2(
+    low = "#2166AC",
+    mid = "white",
+    high = "#B2182B",
+    midpoint = 0
+  ) +
+  labs(
+    title = "Top 30 ADO-associated genes across diseases",
+    x = "Pooled Spearman correlation",
+    y = "Gene (Chromosome, Cytoband)",
+    color = "Pooled rho"
+  ) +
+  theme_bw()
+
+p_top30
+
+if(output=="T"){graph2ppt(file=paste0(ff,"/5_Spearman30.pptx"),width=6,height=5)}
+```
+
+
+```{r}
+library(ggplot2)
+library(dplyr)
+library(ggrepel)
+
+# 1. Prepare data
+plot_data <- meta_results_annotated %>%
+  filter(
+    !is.na(Pooled_Rho),
+    !is.na(FDR),
+    FDR > 0
+  ) %>%
+  mutate(
+    logFDR = -log10(pmax(FDR, .Machine$double.xmin)),
+    Gene_group = ifelse(
+      Gene %in% ado_related_genes,
+      "ADO-related genes",
+      "Other genes"
+    ),
+    Chromosome = paste0(CHR, CYTOBAND)
+  )
+
+# 2. Select top 10 genes with the highest pooled rho
+# Select top 10 genes with the highest pooled rho
+top10_genes <- plot_data %>%
+  arrange(desc(Pooled_Rho)) %>%
+  slice_head(n = 10)
+
+# 3. Scatter plot
+p <- ggplot() +
+
+  # Background: other genes
+  geom_point(
+    data = filter(plot_data, Gene_group == "Other genes"),
+    aes(x = Pooled_Rho, y = logFDR),
+    color = "grey75",
+    size = 2,
+    alpha = 0.65
+  ) +
+
+  # Foreground: ADO-related genes
+  geom_point(
+    data = filter(plot_data, Gene_group == "ADO-related genes"),
+    aes(x = Pooled_Rho, y = logFDR),
+    color = "coral",
+    size = 2.8,
+    alpha = 0.9
+  ) +
+
+  # Label top 10 pooled rho genes (chromosomal location only)
+geom_text_repel(
+  data = top10_genes,
+  aes(
+    x = Pooled_Rho,
+    y = logFDR,
+    label = Gene
+  ),
+  size = 3.5,
+  color = "black",
+  fontface = "italic",
+  box.padding = 0.6,
+  point.padding = 0.4,
+  max.overlaps = Inf,
+  min.segment.length = 0,
+  segment.color = "grey50",
+  segment.linewidth = 0.4
+)+ 
+
+  # Horizontal line: FDR significance threshold
+  geom_hline(
+    yintercept = -log10(0.05),
+    linetype = "dashed",
+    color = "black",
+    linewidth = 0.6
+  ) +
+
+  # Vertical line: rho = 0
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    color = "grey50",
+    linewidth = 0.5
+  ) +
+
+  labs(
+    x = "Pooled Spearman's correlation (rho)",
+    y = expression(-log[10](FDR))
+  ) +
+
+  theme_classic(base_size = 13) +
+
+  theme(
+    axis.title = element_text(
+      face = "bold",
+      size = 13
+    ),
+    axis.text = element_text(
+      color = "black",
+      size = 11
+    ),
+    legend.position = "none"
+  )
+
+print(p)
+
+
+if(output=="T"){graph2ppt(file=paste0(ff,"/5_Spearman.pptx"),width=6,height=5)}
+```
+
+
+### 3.6.2 Filter and Annotate Top Predictive Genes
+We now filter for genes with R² > 0.4 or those annotated in a custom grouping (anno_df). These genes are most relevant in predicting ADO expression.
+```{r,eval=F}
+lm_results$Gene <- toupper(lm_results$Gene)
+lm_anno_all <- merge(lm_results, anno_df, by = "Gene", all.x = TRUE)
+
+lm_keep <- lm_anno_all %>%
+  filter(R2 > 0.4 | !is.na(Group)) %>%
+  arrange(-R2)
+
+lm_keep_unique <- lm_keep %>%
+  group_by(Gene) %>%
+  slice(1) %>%
+  ungroup()
+
+lm_keep_unique$Gene <- factor(lm_keep_unique$Gene, levels = lm_keep_unique$Gene[order(lm_keep_unique$R2)])
+lm_keep$Group <- ifelse(is.na(lm_keep$Group), "Unannotated", lm_keep$Group)
+```
+
+
+### 3.6.3 Visualization: Top Predictive Genes (Bar Plot)
+We plot genes by their R² values and color by group annotation.
+
+```{r,eval=F}
+ggplot(lm_keep_unique, aes(x = Gene, y = R2, fill = Group)) +
+  geom_bar(stat = "identity") +
+  coord_flip() +
+  labs(title = "Genes Associated with ADO (R² > 0.4 or Annotated)",
+       x = "Gene", y = "R² (from linear model)", fill = "Group") +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 10),
+        legend.position = "right")
+```
+
+### 3.6.4 Density Plot: R² of Selected vs Other Genes
+```{r,eval=F}
+lm_results2 <- lm_results %>%
+  mutate(Category = ifelse(Gene %in% lm_keep_unique$Gene, "Selected genes", "Other genes"))
+
+ggplot(lm_results2, aes(x = R2, fill = Category, color = Category)) +
+  geom_density(alpha = 0.3, size = 1) +
+  geom_vline(xintercept = 0.4, linetype = "dashed", color = "red") +
+  scale_fill_manual(values = c("Selected genes" = "steelblue", "Other genes" = "grey70")) +
+  scale_color_manual(values = c("Selected genes" = "steelblue", "Other genes" = "grey50")) +
+  labs(title = "Density of R²: Selected vs Other Genes",
+       x = "R²", y = "Density") +
+  theme_minimal()
+```
+
+### 3.6.5 KEGG Pathway Enrichment for Top Predictive Genes
+The top genes (by R²) are analyzed for pathway enrichment using KEGG.
+```{r,eval=F}
+topN <- 100
+top_genes <- lm_results %>%
+  arrange(desc(R2)) %>%
+  slice_head(n = topN) %>%
+  pull(Gene)
+
+gene_entrez <- bitr(top_genes, fromType = "SYMBOL",
+                    toType = "ENTREZID", OrgDb = org.Hs.eg.db)
+
+entrez_ids <- gene_entrez$ENTREZID
+kegg_res <- enrichKEGG(gene = entrez_ids, organism = 'hsa', pvalueCutoff = 0.05)
+
+dotplot(kegg_res, showCategory = 15) + ggtitle("KEGG Pathway Enrichment")
+```
+
+### 3.6.6 Integration of LM and Correlation Results
+This section integrates the linear model R² values and Pearson correlations, and adds annotations to explore how gene expression patterns relate to ADO expression.
+```{r,eval=F}
+cor_mat_simple <- cor_df[, c("Gene", "Correlation", "P.value")]
+
+merged_df <- merge(lm_results, cor_mat_simple, by = "Gene", all.x = TRUE)
+merged_df$Has_Annotation <- merged_df$Gene %in% anno_df$Gene
+merged_df <- merge(merged_df, anno_df[, c("Gene", "Group")], by = "Gene", all.x = TRUE)
+```
+
+Scatter Plot: R² vs Correlation
+```{r,eval=F}
+library(ggplot2)
+library(ggrepel)
+
+# 交换x、y轴，准备标注数据
+label_df <- merged_df %>% 
+  filter(R2 > 0.4)
+
+set.seed(123)  # 保证可重复
+
+# 分组筛选：未注释且R2 ≤ 0.3的点做随机抽样，比如抽取20%
+filtered_df <- merged_df %>%
+  group_by(Has_Annotation, R2_group = R2 <= 0.3) %>%
+  group_modify(~ {
+    if(.y$Has_Annotation == FALSE & .y$R2_group == TRUE){
+      sample_frac(.x, 0.1)  # 保留20%
+    } else {
+      .x  # 其他全部保留
+    }
+  }) %>%
+  ungroup() %>%
+  dplyr::select(-R2_group)
+
+# 画图
+ggplot(filtered_df, aes(x = Correlation, y = R2, color = Has_Annotation)) +
+  geom_point(alpha = 0.5, size = 3) +
+  geom_point(data = subset(filtered_df, Has_Annotation == TRUE), size = 3) +  # 确保注释点在前面
+  geom_text_repel(
+    data = filtered_df %>% filter(R2 > 0.4),
+    aes(label = Gene),
+    size = 3,
+    box.padding = 0.3,
+    point.padding = 0.2,
+    max.overlaps = 20,
+    segment.size = 0.5
+  ) +
+  scale_color_manual(values = c("TRUE" = "tomato", "FALSE" = "grey70")) +
+  labs(title = "Correlation vs R² with ADO, Subsampled Unannotated Low R² Points",
+       x = "Pearson Correlation", y = "R² (Linear Model)",
+       color = "Annotated") +
+  theme_minimal()
+
+# if(output=="T"){graph2pdf(file=paste0(ff,"/5_ADO_geneR2all.pptx"),width=6,height=4)}
+if(output=="T"){graph2ppt(file=paste0(ff,"/5_ADO_geneR2all.pptx"),width=6,height=4)}
+```
+
+
+Annotated Genes Only: With Labels
+```{r,eval=F}
+threshold <- 0.288
+
+ggplot(merged_df[merged_df$Has_Annotation == TRUE, ], 
+       aes(x = Correlation, y = R2, color = Group, size = -log10(P.value.x))) +
+  geom_point(alpha = 0.7) +
+  geom_text_repel(
+    data = subset(merged_df, Has_Annotation == TRUE & R2 > threshold),
+    aes(label = Gene),
+    size = 3,
+    box.padding = 0.3,
+    point.padding = 0.2,
+    max.overlaps = 20
+  ) +
+  scale_size_continuous(name = "-log10(P-value of LM)") +
+  labs(title = "Annotated Genes: Correlation with ADO vs R²",
+       x = "Pearson Correlation", y = "R²") +
+  theme_minimal()
+
+if(output=="T"){graph2ppt(file=paste0(ff,"/5_ADO_geneR2.pptx"),width=6,height=4)}
+```
+
+
+```{r,eval=F}
+# 提取 xenobiotic metabolism 基因
+xeno <- all_gs$gene_symbol[all_gs$gs_name == "HALLMARK_XENOBIOTIC_METABOLISM"]
+
+# 在 merged_df 里筛选这些基因
+xeno_df <- merged_df %>%
+  filter(Gene %in% xeno)
+
+# 查看结果
+head(xeno_df)
+
+library(ggplot2)
+library(ggrepel)
+
+ggplot() +
+  # 先画非标注基因
+  geom_point(
+    data = subset(xeno_df, R2 <= 0.2),
+    aes(x = Correlation, y = R2, color = Correlation > 0),
+    size = 3, alpha = 0.4
+  ) +
+  # 再画标注基因（在最上层）
+  geom_point(
+    data = subset(xeno_df, R2 > 0.2),
+    aes(x = Correlation, y = R2, color = Correlation > 0),
+    size = 3, alpha = 0.9
+  ) +
+  geom_text_repel(
+    data = subset(xeno_df, R2 > 0.2),
+    aes(x = Correlation, y = R2, label = Gene),
+    size = 3,
+    box.padding = 0.3,
+    point.padding = 0.2
+  ) +
+  scale_color_manual(values = c("TRUE" = "firebrick", "FALSE" = "steelblue")) +
+  labs(
+    title = "Xenobiotic Metabolism Genes – ADO Correlation",
+    x = "Pearson Correlation with ADO",
+    y = "R²",
+    color = "Positive Correlation"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(legend.position = "top")
+
+if(output=="T"){graph2ppt(file=paste0(ff,"/5_Xeno.pptx"),width=6,height=4)}
+
+```
+
+
+## 3.7 Linear Modeling: Sig survival disease
+### correlation
+```{r,eval=F}
+library(dplyr)
+
+# 设定癌种列表
+# cancers <- c("GBM", "LGG", "LIHC", "UCEC", "KIRC", "UVM", "PRAD")
+cancers <- unique(meta.tab$type)
+
+# 最终结果列表
+all_results <- list()
+
+for (cancer in cancers) {
+  message("Processing: ", cancer)
+  
+  # 1. 筛选样本
+  sample_barcodes <- meta.tab %>%
+    filter(type == cancer) %>%
+    pull(barcode)
+  
+  # 2. 提取子表 (exp 的行是基因，列是样本)
+  exp_sub <- exp[, colnames(exp) %in% sample_barcodes]
+  
+  # 3. 提取 ADO 表达量
+  ado_expr <- as.numeric(exp_sub["ADO", ])
+  
+  # 4. 计算相关性
+  cor_results <- apply(exp_sub, 1, function(gene_expr) {
+    test <- suppressWarnings(cor.test(ado_expr, as.numeric(gene_expr), method = "pearson"))
+    c(cor = test$estimate, p.value = test$p.value)
+  })
+  
+  cor_df <- data.frame(
+    Gene = rownames(exp_sub),
+    Correlation = cor_results[1, ],
+    P.value = cor_results[2, ],
+    Cancer = cancer,
+    stringsAsFactors = FALSE
+  )
+  
+  # 排序
+  cor_df <- cor_df[order(-abs(cor_df$Correlation)), ]
+  
+  # 存入结果列表
+  all_results[[cancer]] <- cor_df
+}
+
+# 合并为一个大表
+final_cor_df <- bind_rows(all_results)
+
+# 查看前几行
+head(final_cor_df)
+
+# 给 final_cor_df 加分组列
+final_cor_df <- final_cor_df %>%
+  mutate(Group = sapply(Cancer, get_group))
+```
+
+1. 单癌种相关性分布 (直方图/密度图)
+```{r,eval=F}
+library(ggplot2)
+library(dplyr)
+library(RColorBrewer)
+
+# 生成 33 个颜色
+cancer_list <- unique(final_cor_df$Cancer)
+cancer_colors <- colorRampPalette(brewer.pal(12, "Set3"))(length(cancer_list))
+names(cancer_colors) <- cancer_list
+
+# 计算峰值用于标注
+label_df <- final_cor_df %>%
+  group_by(Group, Cancer) %>%
+  summarize(x = Correlation[which.max(density(Correlation)$y)],
+            y = max(density(Correlation)$y),
+            .groups = "drop")
+
+# 偏移量
+x_offset <- -0.02
+y_offset <- 0.02  # 用于文字稍微抬高
+
+# 计算每个癌种平均相关性
+mean_df <- final_cor_df %>%
+  group_by(Group, Cancer) %>%
+  summarize(mean_cor = mean(Correlation, na.rm = TRUE), .groups = "drop") %>%
+  mutate(label = sprintf("%.2f", mean_cor))  # 格式化数字
+
+# 绘图
+ggplot(final_cor_df, aes(x = Correlation, color = Cancer)) +
+  geom_density(size = 1, alpha = 0.5) +
+  facet_wrap(~ Group, scales = "free_y") +
+  # x=0 虚线
+  geom_vline(xintercept = 0, linetype = "dashed", color = "black", size = 0.8) +
+  # 每条曲线的平均相关性虚线
+  geom_vline(data = mean_df, aes(xintercept = mean_cor, color = Cancer),
+             linetype = "dotted", size = 0.8) +
+  # 平均值数字标注
+  geom_text(data = mean_df,
+            aes(x = mean_cor, y = y_offset, label = label, color = Cancer),
+            inherit.aes = FALSE,
+            size = 3.5,
+            angle = 0,
+            fontface = "bold",
+            hjust = 0.5) +
+  # 原来的文字标注
+  geom_text(data = label_df,
+            aes(x = x + x_offset, y = y, label = Cancer, color = Cancer),
+            inherit.aes = FALSE,
+            size = 3.5,
+            angle = 0,
+            hjust = 1,
+            fontface = "bold") +
+  scale_color_manual(values = cancer_colors) +
+  theme_bw() +
+  theme(legend.position = "none") +
+  labs(title = "Distribution of correlations with ADO across cancers",
+       x = "Pearson correlation coefficient",
+       y = "Density")
+```
+
+
+2. 各癌种 top 相关基因 (热图)
+```{r,eval=F}
+library(pheatmap)
+
+# 每个癌种 top50
+top_genes <- final_cor_df %>%
+  group_by(Cancer) %>%
+  slice_max(order_by = abs(Correlation), n = 5)
+
+# 所有 top 基因并集
+all_top_genes <- unique(top_genes$Gene)
+
+# 从原始结果里提取这些基因的所有癌种数据
+cor_full <- final_cor_df %>%
+  filter(Gene %in% all_top_genes)
+
+# 转宽表
+cor_mat <- reshape2::dcast(cor_full, Gene ~ Cancer, value.var = "Correlation")
+
+row.names(cor_mat) <- cor_mat$Gene
+cor_mat <- as.matrix(cor_mat[,-1])
+
+# 检查是否还有 NA
+sum(is.na(cor_mat))
+
+
+# 自定义红-白-蓝色系
+my_colors <- colorRampPalette(c("blue", "white", "red"))(100)
+
+# 设置 breaks 对应 -1 到 1
+my_breaks <- seq(-1, 1, length.out = length(my_colors) + 1)
+
+pheatmap(cor_mat,
+         color = my_colors,
+         breaks = my_breaks,          # 固定颜色条范围
+         scale = "none",
+         clustering_distance_rows = "euclidean",
+         clustering_distance_cols = "euclidean",
+         main = "Top correlated genes with ADO across cancers")
+
+```
+
+3. Manhattan-style 点图 (所有基因相关性)
+```{r,eval=F}
+ggplot(final_cor_df, aes(x = Correlation, y = -log10(P.value), color = Cancer)) +
+  geom_point(alpha = 0.5, size = 0.8) +
+  theme_bw() +
+  labs(title = "Correlation of genes with ADO",
+       x = "Pearson correlation coefficient",
+       y = "-log10(P value)")
+
+```
+
+4. 单基因跨癌种可视化 (比如某些 candidate 基因)
+
+如果你对某些特定基因感兴趣（如 autophagy 相关），可以画 barplot。
+```{r}
+gene_of_interest <- "NFKB2"
+
+plot_df <- final_cor_df %>%
+  filter(Gene == gene_of_interest)
+
+ggplot(plot_df, aes(x = Cancer, y = Correlation, fill = Cancer)) +
+  geom_bar(stat = "identity") +
+  theme_bw() +
+  labs(title = paste("Correlation of", gene_of_interest, "with ADO"),
+       y = "Pearson correlation coefficient")
+
+```
+
+
+### lm
+```{r,eval=F}
+# 只选取需要分析的癌种
+selected_types <- cancers
+
+
+lm_results.sub <- data.frame(
+  Cancer = character(),
+  Gene = character(),
+  R2 = numeric(),
+  P.value = numeric(),
+  stringsAsFactors = FALSE
+)
+
+for (ctype in selected_types) {
+  message("Processing: ", ctype)
+  
+  # 取出该癌种的样本
+  samples <- rownames(meta.tab)[meta.tab$type == ctype]
+  
+  # 提取 ADO 表达
+  ado_expr <- as.numeric(exp["ADO", samples])
+  names(ado_expr) <- samples
+  
+  # 针对每个 gene 做 lm
+  for (gene in rownames(exp)) {
+    if (gene == "ADO") next
+    x <- as.numeric(exp[gene, samples])
+    
+    model <- lm(ado_expr ~ x)
+    r2 <- summary(model)$r.squared
+    p <- summary(model)$coefficients[2, 4]
+    
+    lm_results.sub <- rbind(
+      lm_results.sub,
+      data.frame(Cancer = ctype, Gene = gene, R2 = r2, P.value = p)
+    )
+  }
+}
+
+# 查看结果
+head(lm_results.sub)
+```
+
+
+```{r,eval=F}
+library(ggplot2)
+library(dplyr)
+
+# lm_results.sub 假设字段: Cancer, Gene, R2, P.value
+# 转换 P 值为 -log10(P) 便于可视化
+lm_results.sub <- lm_results.sub %>%
+  mutate(logP = -log10(P.value))
+
+# 按癌种画 R² 分布
+ggplot(lm_results.sub, aes(x = Cancer, y = R2)) +
+  geom_violin(fill = "skyblue", alpha = 0.5) +
+  geom_jitter(width = 0.2, size = 0.5, alpha = 0.6) +
+  theme_bw() +
+  labs(title = "Distribution of R² per Cancer Type",
+       x = "Cancer Type",
+       y = expression(R^2))
+
+# 按癌种画 -log10(P) 分布
+ggplot(lm_results.sub, aes(x = Cancer, y = logP)) +
+  geom_violin(fill = "salmon", alpha = 0.5) +
+  geom_jitter(width = 0.2, size = 0.5, alpha = 0.6) +
+  theme_bw() +
+  labs(title = "Distribution of -log10(P) per Cancer Type",
+       x = "Cancer Type",
+       y = expression(-log[10](P)))
+
+```
+
+
+```{r,eval=F}
+library(dplyr)
+library(tidyr)
+library(pheatmap)
+library(ggplot2)
+
+# lm_results.sub 假设字段: Cancer, Gene, R2, P.value
+
+# 1. 先筛选显著基因
+sig_results <- lm_results.sub %>%
+  filter(P.value < 0.05)
+
+# 2. 转换为基因 x 癌种矩阵
+r2_matrix <- sig_results %>%
+  dplyr::select(Cancer, Gene, R2) %>%
+  pivot_wider(names_from = Cancer, values_from = R2)
+
+# 3. 找出所有癌种 R² 都高于阈值的基因
+threshold <- 0.1  # 根据需要调整
+high_r2_genes <- r2_matrix %>%
+  filter(if_all(-Gene, ~ !is.na(.) & . > threshold))  # 所有癌种显著且R²高于阈值
+
+# 4. 按平均 R² 排序
+high_r2_genes <- high_r2_genes %>%
+  rowwise() %>%
+  mutate(mean_R2 = mean(c_across(-Gene), na.rm = TRUE)) %>%
+  arrange(desc(mean_R2))
+
+# 查看前几行
+head(high_r2_genes)
+
+# 5. 可视化：热图
+mat <- as.matrix(high_r2_genes %>% dplyr::select(-Gene, -mean_R2))
+rownames(mat) <- high_r2_genes$Gene
+
+pheatmap(mat, 
+         cluster_rows = TRUE, 
+         cluster_cols = TRUE,
+         scale = "none",
+         color = colorRampPalette(c("white", "red"))(50),
+         main = "Genes with P<0.05 and High R² Across All Cancers")
+
+
+```
+
+
+### merge
+```{r,eval=F}
+library(dplyr)
+library(ggplot2)
+library(ggrepel)
+
+# 合并 lm 和 correlation
+merged_df <- lm_results.sub %>%
+  inner_join(final_cor_df %>% dplyr::select(Gene, Cancer, Correlation),
+             by = c("Gene", "Cancer"))
+
+# 标记是否在注释基因里
+merged_df <- merged_df %>%
+  mutate(Is_Annotated = Gene %in% anno_df$Gene)
+
+# 每个癌种挑前10的R²，做label
+label_df <- merged_df %>%
+  group_by(Cancer) %>%
+  slice_max(order_by = R2, n = 10, with_ties = FALSE) %>%
+  ungroup()
+
+# 画图
+ggplot(merged_df, aes(x = Correlation, y = R2, color = Cancer)) +
+  geom_point(alpha = 0.5, size = 2) +
+  geom_text_repel(
+    data = label_df,
+    aes(label = Gene),
+    size = 3,
+    max.overlaps = 20,
+    box.padding = 0.3,
+    point.padding = 0.2
+  ) +
+  #scale_color_manual(values = c("TRUE" = "red", "FALSE" = "grey70")) +
+  labs(
+    title = "Correlation vs R² Across Cancers",
+    x = "Pearson Correlation with ADO",
+    y = "R² (Linear Model)",
+    color = "Annotated"
+  ) +
+  theme_minimal()
+
+
+
+# 画图（facet_wrap）
+ggplot() +
+  # 灰色点（非 annotated）
+  geom_point(
+    data = subset(merged_df, Is_Annotated == FALSE),
+    aes(x = Correlation, y = R2),
+    color = "grey70", alpha = 0.5, size = 2
+  ) +
+  # 红色点（annotated）
+  geom_point(
+    data = subset(merged_df, Is_Annotated == TRUE),
+    aes(x = Correlation, y = R2),
+    color = "red", size = 2
+  ) +
+  # 标签（只给 annotated 基因加）
+  geom_text_repel(
+    data = label_df,
+    aes(x = Correlation, y = R2, label = Gene),
+    size = 3,
+    max.overlaps = 20,
+    box.padding = 0.3,
+    point.padding = 0.2,
+    inherit.aes = FALSE,
+    color = "black"
+  ) +
+  labs(
+    title = "Correlation vs R² by Cancer",
+    x = "Pearson Correlation with ADO",
+    y = "R² (Linear Model)"
+  ) +
+  theme_minimal() +
+  facet_wrap(~Cancer, scales = "free")
+```
+
+
+# 4. ADO
+## expression
+```{r}
+
+# 可视化
+ggplot(meta.tab, aes(x = sample_type, y = ADO, fill = sample_type)) +
+  geom_boxplot(outlier.size = 0.5, alpha = 0.8) +
+  geom_jitter(width = 0.2, alpha = 0.4, size = 0.8) +
+  facet_wrap(~type, scales = "free_x") +
+  labs(title = "ADO Expression across Sample Types by Type",
+       x = "Sample Type", y = "ADO Expression") +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+```
+
+```{r}
+
+# Step 1: 计算各癌种中位数表达
+type_order <- df.raw %>%
+  group_by(type) %>%
+  summarise(median_ado = median(ADO, na.rm = TRUE)) %>%
+  arrange(desc(median_ado)) %>%
+  pull(type)
+
+# Step 2: 把 type 转成按中位数排序的因子
+df.raw$type <- factor(df.raw$type, levels = type_order)
+
+# Step 3: 作图
+ggplot(df.raw, aes(x = type, y = ADO, fill = tumor_group)) +
+  geom_boxplot(outlier.size = 0.5, alpha = 0.8) +
+  # geom_jitter(width = 0.2, alpha = 0.4, size = 0.8) +
+  scale_fill_manual(values = group_colors) +
+  labs(title = "ADO Expression across Cancer Types",
+       x = "Cancer Type", y = "ADO Expression") +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        legend.position = "none")  # 颜色和 x 轴一一对应就可隐藏图例
+
+if(output=="T"){graph2ppt(file=paste0(ff,"/5_Ado_exp_1.pptx"),width=5,height=4)}
+
+```
+
+
+## survival
+```{r}
+df.ado <- df.raw %>%
+  group_by(type) %>%
+  mutate(
+    ADO_median = median(ADO, na.rm = TRUE),
+    ADO_group = case_when(
+      ADO > ADO_median ~ "High",
+      ADO <= ADO_median ~ "Low",
+      TRUE ~ NA_character_
+    )
+  ) %>%
+  ungroup() %>% 
+  mutate(across(c(DSS, DFI, PFI), ~ as.numeric(as.character(.)))) %>%
+  mutate(across(c(DSS.time, DFI.time, PFI.time), as.numeric))
+
+
+# 分别绘制每个 type 的 KM 曲线
+df.ado %>%
+  filter(!is.na(ADO_group)) %>%
+  group_split(type) %>%
+  walk(~ {
+    this_type <- unique(.x$type)
+    fit <- survfit(Surv(OS.time, OS_event) ~ ADO_group, data = .x)
+    pval <- surv_pvalue(fit, data = .x)$pval
+
+    if (!is.na(pval) && pval < 1) {
+      g <- ggsurvplot(
+        fit,
+        conf.int = T,
+        data = .x,
+        palette = c("deeppink", "dodgerblue"),
+        pval = TRUE,
+        risk.table = TRUE,
+        legend.title = "ADO Group",
+        legend.labs = c( "High","Low"),
+        title = paste("KM Curve -", this_type)
+      )
+      print(g)
+      # if(output=="T"){graph2ppt(file=paste0(ff,"/5_Ado_",this_type,".pptx"),width=4.6,height=5)}
+    }
+  })
+```
+
+
+```{r,eval=F}
+# PFI
+library(survival)
+library(survminer)
+library(dplyr)
+library(purrr)
+
+safe_surv_plot <- function(df, time_col, event_col, group_col = "ADO_group") {
+  df_filtered <- df %>%
+    filter(!is.na(.data[[time_col]]), !is.na(.data[[event_col]]), !is.na(.data[[group_col]]))
+
+  if (nrow(df_filtered) < 10) {
+    message(sprintf("Too few samples (%d) for %s in type %s, skip.", nrow(df_filtered), event_col, unique(df_filtered$type)))
+    return(NULL)
+  }
+  
+  tryCatch({
+    fit <- survfit(as.formula(sprintf("Surv(%s, %s) ~ %s", time_col, event_col, group_col)), data = df_filtered)
+    pval <- surv_pvalue(fit, data = df_filtered)$pval
+
+    if (!is.na(pval) && pval < 1) {
+      g<- ggsurvplot(
+        fit,
+        conf.int = TRUE,
+        data = df_filtered,
+        #palette = c("High" = "deeppink", "Low" = "dodgerblue"),
+        pval = TRUE,
+        risk.table = TRUE,
+        legend.title = "ADO Group",
+        #legend.labs = c("Low", "High"),  # 注意legend.labs顺序与palette颜色名对应
+        title = sprintf("KM Curve for %s - %s", event_col, unique(df_filtered$type))
+      )
+      print(g)
+    } else {
+      message(sprintf("No significant difference for %s in type %s (p=%.4g)", event_col, unique(df_filtered$type), pval))
+      return(NULL)
+    }
+  }, error = function(e) {
+    message(sprintf("Error for %s in type %s: %s", event_col, unique(df_filtered$type), e$message))
+    return(NULL)
+  })
+}
+
+df.ado %>%
+  filter(!is.na(ADO_group)) %>%
+  group_split(type) %>%
+  walk(~ {
+    # safe_surv_plot(.x, "DSS.time", "DSS")
+    # safe_surv_plot(.x, "DFI.time", "DFI")
+    safe_surv_plot(.x, "PFI.time", "PFI")
+  })
+
+```
+
+```{r}
+library(dplyr)
+library(purrr)
+library(broom)
+library(survival)
+
+# 定义一个函数，针对指定事件和时间列做coxph，并返回整理好的结果
+run_cox <- function(df, time_col, event_col, var = "ADO") {
+  # 过滤非NA的数据
+  df_sub <- df %>% filter(!is.na(.data[[time_col]]), !is.na(.data[[event_col]]), !is.na(.data[[var]]))
+  
+  # 至少要有5个样本，且事件数>0才能做cox
+  if(nrow(df_sub) < 5 || sum(df_sub[[event_col]]) == 0) {
+    return(tibble(term = NA, HR = NA, CI = NA, P_value = NA))
+  }
+  
+  # 尝试拟合cox模型，出错则返回NA
+  res <- tryCatch({
+    cox_model <- coxph(as.formula(sprintf("Surv(%s, %s) ~ %s", time_col, event_col, var)), data = df_sub)
+    broom::tidy(cox_model) %>%
+      mutate(
+        HR = round(exp(estimate), 2),
+        CI_lower = round(exp(estimate - 1.96 * std.error), 2),
+        CI_upper = round(exp(estimate + 1.96 * std.error), 2),
+        CI = paste0(CI_lower, " - ", CI_upper),
+        P_value = signif(p.value, 3)
+      ) %>%
+      dplyr::select(term, HR, CI, P_value)
+  }, error = function(e) {
+    tibble(term = NA, HR = NA, CI = NA, P_value = NA)
+  })
+  
+  return(res)
+}
+
+
+# 对每个type分别跑OS和PFI，最后合并
+cox_results <- df.ado %>%
+  filter(!is.na(ADO_group)) %>%
+  group_split(type) %>%
+  map_dfr(~ {
+    this_type <- unique(.x$type)
+    
+    # OS结果
+    os_res <- run_cox(.x, "OS.time", "OS_event") %>% mutate(type = this_type, outcome = "OS")
+    
+    # PFI结果
+    pfi_res <- run_cox(.x, "PFI.time", "PFI") %>% mutate(type = this_type, outcome = "PFI")
+    
+    bind_rows(os_res, pfi_res)
+  }) %>%
+  dplyr::select(type, outcome, term, HR, CI, P_value)
+
+cox_results
+
+```
+
+
+```{r,eval=F}
+cox_results <- df.ado %>%
+  filter(!is.na(ADO_group)) %>%
+  group_split(type) %>%
+  map_dfr(~ {
+    this_type <- unique(.x$type)
+    cox_model <- coxph(Surv(OS.time, OS_event) ~ ADO, data = .x)
+    broom::tidy(cox_model) %>%
+      mutate(type = this_type)
+  })
+
+
+cox_results <- cox_results %>%
+  mutate(
+    HR = round(exp(estimate), 2),
+    CI_lower = round(exp(estimate - 1.96 * std.error), 2),
+    CI_upper = round(exp(estimate + 1.96 * std.error), 2),
+    CI = paste0(CI_lower, " - ", CI_upper),
+    P_value = signif(p.value, 3)
+  ) %>%
+  dplyr::select(type, term, HR, CI, P_value)
+
+
+```
+
+```{r}
+library(ggplot2)
+library(dplyr)
+library(forcats)
+
+sig_cox <- cox_results %>%
+  filter(!is.na(term), P_value < 0.05) %>%
+  mutate(endpoint = ifelse(grepl("OS", term, ignore.case = TRUE), "OS", "PFI")) %>%
+  mutate(
+    CI_lower = as.numeric(sub(" - .*", "", CI)),
+    CI_upper = as.numeric(sub(".*- ", "", CI))
+  ) %>%
+  # 给每个endpoint点纵轴做微调
+  mutate(
+    y_pos = ifelse(endpoint == "OS", 1.2, 0.8)
+  )
+
+ggplot(sig_cox, aes(x = type, y = HR, color = outcome)) +
+  geom_point(size = 3, position = position_dodge(width = 0.7)) +
+  geom_errorbar(aes(ymin = CI_lower, ymax = CI_upper),
+                width = 0.2,
+                position = position_dodge(width = 0.7)) +
+  geom_hline(yintercept = 1, linetype = "dashed", color = "black") +
+  coord_flip() +
+  scale_y_log10() +
+  scale_color_manual(values = c("OS" = "firebrick", "PFI" = "purple")) +
+  labs(
+    title = "Significant Cox Results for ADO (P < 0.05)",
+    x = "Cancer Type",
+    y = "Hazard Ratio (HR)",
+    color = "Outcome"
+  ) +
+  theme_minimal()
+if(output=="T"){graph2ppt(file=paste0(ff,"/5_forest.pptx"),width=4,height=3.4)}
+
+```
+
