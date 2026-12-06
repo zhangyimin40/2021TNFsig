@@ -6,27 +6,28 @@ output:
 editor_options:
   chunk_output_type: inline
 ---
+Analyse RNA-seq count matrix - filtering, normalization, DE analysis using limma voom, pathway enrichment using GO, KEGG, Msigdb
 
 # 1.Data generation
 ## 1.1 Sequence quality control
 ```{r}
-library(Rsubread)
 library(limma)
 library(edgeR)
 library(ggplot2)
 library(org.Hs.eg.db)
 library(pheatmap)
 library(export)
+library(clusterProfiler)
 ```
 
 ```{r, cache=TRUE}
-ff<-"W:/2022Meta/Figure/RNA"#figures
-tf<-"W:/2022Meta/Table/RNA"#tables
-wd<-"W:/2022Meta/Data/RNA"
-dir.create(ff, showWarnings = FALSE)
-dir.create(tf, showWarnings = FALSE)
-#fd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/RNA"
-#wd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/RNA"
+path="W:/2022Meta"
+path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+
+wd<-paste0(path,"/Data/RNA")
+ff<-paste0(path,"/Figure/RNA")#figures
+tf<-paste0(path,"/Table/RNA")#tables
 
 Projectno<-11 #project number
 group_name<-"group"

@@ -1,16 +1,32 @@
 ---
-title: "DE analysis for meta RNA project"
+title: "1.1-1	META-ANALYSIS OF RNA-SEQ DATA OF TNF-TREATED HUMAN CELL LINES - P1"
 output:
   html_document:
-    df_print: paged
-editor_options:
-  chunk_output_type: inline
+    theme: flatly
+    code_folding: "hide"
+    toc: yes
+    toc_float:
+      collapsed: true
 ---
 
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  message = FALSE,   # Hide loading messages
+  warning = FALSE,   # Hide warnings
+  #echo = FALSE,      # Hide code
+  results = 'asis'   # Hide output
+)
+```
+
+My study aims to investigate TNF-induced transcriptomic and proteomic variations across diverse human cell lines using publicly available datasets. By integrating data from multiple cell lines and omics platforms, this work seeks to identify universal TNF molecular signatures that can accurately score TNF activation and have potential applications in understanding and addressing human diseases.
+
+This script is the first step in meta-analysis of RNA-seq data and is the downstream analysis of RNA-seq datasets. It analyses RNA-seq count matrix with steps including filtering, normalization, DE analysis using limma voom, pathway enrichment using GO, KEGG, Msigdb to get DE gene lists and functional enrichment results.
+
 # 1.Data generation
+This step loads packages and data to be processed. It defines paths of input and output.
+
 ## 1.1 Sequence quality control
 ```{r}
-library(Rsubread)
 library(limma)
 library(edgeR)
 library(ggplot2)
@@ -22,19 +38,19 @@ library(msigdbr)
 ```
 
 ```{r, cache=TRUE}
-ff<-"W:/2022Meta/Figure/RNA"#figures
-tf<-"W:/2022Meta/Table/RNA"#tables
-wd<-"W:/2022Meta/Data/RNA"
-#fd<-"/home/users/allstaff/zhang.yim/2022Meta/Figure/RNA"
-#wd<-"/home/users/allstaff/zhang.yim/2022Meta/Data/RNA"
-#tf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/RNA"
+path="W:/2022Meta" # path to the directory of all inputs and outputs
+# path="/home/users/allstaff/zhang.yim/2022Meta"
+
+wd<-paste0(path,"/Data/RNA")
+ff<-paste0(path,"/Figure/RNA")# Folder with figures
+tf<-paste0(path,"/Table/RNA")# Folder with tables
 dir.create(ff, showWarnings = FALSE)
 dir.create(tf, showWarnings = FALSE)
 
-Projectno<-1 #project number
-group_name<-"group"
+Projectno<-1 # RNA study number
+group_name<-"group" #column name of the grouping of samples
 group2_name<-"time"
-output="F" #if or not output charts and plots
+output="F" # "T" to output tables and plots
 ```
 
 ```{r, cache=TRUE}
@@ -51,7 +67,6 @@ for (i in 1:length(time_point)) {
 
 #load feature counts -- result of STAR-subread
 fc<-read.table(paste0(wd,"/",Projectno,".txt"),header = TRUE)
-strsplit(names(fc),"SRR[0-9]*[.]")
 for(i in 1:length(names(fc))){
   x<-strsplit(names(fc)[i],"aligned_star.")[[1]][2]
   x<-unlist(strsplit(x,".SRR")[[1]][1])
@@ -62,10 +77,14 @@ x<-fc[,match(samples$sra,names(fc))]
 fc[,7:ncol(fc)]<-x
 names(fc)[7:ncol(fc)]<-samples$sra
 ```
+The input is the count table computed using featureCount, with annotations of samples.
+```{r}
+DT::datatable(head(fc))
+DT::datatable(samples)
+```
 
-## 1.2 Align sequences
-## 1.3 Gene counting
-## 1.4 Gene annotation
+## 1.2 Gene annotation
+Genes are annotated according to ENSEMBL release 104 to check coding and non-coding genes.
 ```{r gene-anno-table}
 load(file=paste0(wd,"/fcanno.RData"))
 #make a DGElist and calculate RPKM
@@ -73,9 +92,12 @@ raw_count <- DGEList(counts=fc[,7:ncol(fc)], genes=fcanno[match(fc$GeneID,fcanno
 colnames(raw_count)<-samples$sample
 RPKM<-rpkm(raw_count)
 rownames(RPKM)<-raw_count$genes$GeneID
-table(raw_count$genes$gene_type)
 gene_type<-as.data.frame(table(raw_count$genes$gene_type))
 names(gene_type)<-c("gene_type","number")
+```
+
+```{r}
+table(raw_count$genes$gene_type)
 ```
 
 ```{r}
@@ -85,34 +107,33 @@ group.col <- group
 levels(group.col) <- palette.colors(n=nlevels(group), palette = "Tableau 10")
 group2 <- as.factor(raw_count$samples$time)
 group.col2 <- group2
-#levels(group.col2) <- palette.colors(n=nlevels(group2), palette = "Pastel1")
 levels(group.col2) <- c("darkolivegreen3","coral1","cadetblue3")[1:nlevels(group2)]
 time<-group2
 ```
 
 # 2.Quality control
-## 2.1 Sample gender
-```{r sample-gender,eval=F}
-xistid<-fcanno$GeneID[grep("XIST",fcanno$gene_name)]#man
-xist_counts<-as.numeric(RPKM[which(row.names(RPKM)==xistid),])#use RPKM counts rather than raw counts
-xist_counts
-#bar plot of SRY gene
-barplot(xist_counts, names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)#All male cells. No need to filter gender genes
-```
+Before doing DE analysis, genders of samples are checked and gender genes need to be removed.
 
-## 2.2 Check ADO gene
-## 2.3 Cell types
-```{r cell-type}
-#Already known the cell type. Tumor cancer cells.
+## 2.1 Sample gender
+Females have high XIST expression, while males have 0-low XIST expression.
+
+```{r sample-gender,eval=T}
+xistid<-fcanno$GeneID[grep("XIST",fcanno$gene_name)] # only in female. very low or 0 in males.
+xist_counts<-as.numeric(RPKM[which(row.names(RPKM)==xistid),])#use RPKM counts rather than raw counts
+knitr::kable(xist_counts)
+#bar plot of SRY gene
+barplot(xist_counts, names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)# All male cells. No need to filter gender genes
 ```
 
 # 3.Filtering
 ## 3.1 Remove gender genes
+ If all samples are not the same gender, gender genes are required to be removed. The bar plot shows the proportion of 0 counts in samples.
 ```{r romove-gender}
 #All samples are male so not necessary to remove gender genes
 ```
 
 ## 3.2 Expression-based filtering
+Non-coding and lowly expressed genes are removed from further steps.
 ```{r filter-expression}
 #filter TEC genes
 raw_count <- raw_count[raw_count$genes$gene_type!="TEC",,keep.lib.sizes=FALSE]
@@ -120,18 +141,20 @@ raw_count <- raw_count[raw_count$genes$gene_type=="protein_coding",,keep.lib.siz
 #filter expression
 isexpr<-filterByExpr(raw_count,group=time)
 count_filtered<- raw_count[isexpr, , keep.lib.sizes=FALSE]
-table(isexpr)#only 11305 genes are kept. This is a pretty small amount.
+knitr::kable(table(isexpr))#only 11305 genes are kept. This is a pretty small amount.
+
 #proportion of zero counts
 zero<-apply(count_filtered$counts,2,function(x){sum(x==0)/length(x)})
 barplot(zero, names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)
 #The data show a decreasing trend. There might be a batch effect
 ```
 
-# 4.normalization
+# 4.Normalization
+TMM normalization is applied on the filtered count table. The normalized table is printed as following.
 ```{r count_filtered<-zation, paged.print=FALSE}
 #TMM normalization
 count_filtered<-calcNormFactors(count_filtered)
-head(count_filtered$samples)
+DT::datatable(head(count_filtered$samples))
 logCPM <- cpm(count_filtered, log=TRUE)
 
 if(output=="T"){
@@ -140,8 +163,9 @@ if(output=="T"){
   write.csv(x,file=paste0(tf,"/logCPM",Projectno,".csv"))}
 ```
 
-
-```{r,eval=F}
+## Plot library size
+Library size of all samples and within each group is plotted to determine which limma pipeline to be used. If there is big variation in library sizes, voom is needed in DE analysis.
+```{r,eval=T}
 #plot library size
 barplot(count_filtered$samples$lib.size,
  ylab="Library Size", names = colnames(count_filtered),
@@ -153,19 +177,21 @@ for(i in levels(group)){
   plotDensities(logCPM[,group==i], legend = "topright", main=i)
 }
 #The samples are quite consistent within groups
-count_filtered$samples[,1:3]
+DT::datatable(count_filtered$samples[,1:3])
 ```
 
+## Plot expression of ADO
+I am interested in the variation of ADO gene expression with and without TNF treatment
 
-```{r,eval=F}
+```{r,eval=T}
 #plot logCPM of ADO
 adoid<-fcanno$GeneID[grep("^ADO$",fcanno$gene_name)]
 n<-which(count_filtered$genes$GeneID==adoid)
 ado_counts<-logCPM[n,]
 ado_data<-data.frame(sample=samples$sample,Group=samples$time,RPKM=ado_counts)
-ado_data
+DT::datatable(ado_data)
 
-count_filtered$counts[which(count_filtered$genes$GeneID==adoid),]
+knitr::kable(count_filtered$counts[which(count_filtered$genes$GeneID==adoid),])
 
 p<-ggplot(ado_data, aes(x=Group, y=RPKM,fill=Group)) +
   geom_violin(trim=FALSE, alpha=0.6)+
@@ -191,16 +217,15 @@ mean(RPKM[,1])
 ```
 
 # 5.Data exploration
+After filtering and normalization, I am able to make MDS plot to see the clustering of samples and do DE analysis.
+
 ## 5.1 MDS plot
 ### MDS plot
-```{r,MDS,eval=F}
-plotMDS(count_filtered,col=as.character(group.col))
+MDS plots are made to see the clustering of samples on different dimensions. Samples are colored by groups or other metadata.
+
+```{r,MDS,eval=T}
 plotMDS(count_filtered,col=as.character(group.col2),
         pch=16,labels=colnames(count_filtered),cex=1,lwd=1.5,xlab="Dim 1",ylab="Dim 2")
-#jpeg(paste0(ff,"/3_MDS",Projectno,".jpeg"),width=400,height=400)
-# if(output=="T"){
-#     graph2ppt(file=paste0(ff,"/1_MDS",Projectno,".ppt"),width=3,height=3)
-# }
 
 p1<-plotMDS(count_filtered,col=as.character(group.col),ndim=4)
 pairs(p1$eigen.vectors,labels=c("Dim1","Dim2","Dim3","Dim4"),
@@ -218,6 +243,7 @@ legend(x=0.5,y=0.9,legend=levels(as.factor(group2)),bty="n",title.adj=0.2,
        col=levels(as.factor(group.col2)),horiz=F,cex=1,title=group2_name,ncol=2,pch=16)
 ```
 
+### remove replicate effect
 ```{r}
 replicate<-as.factor(c(1,2,3,1,2,3,1,2,3))
 logCPM_BC <- removeBatchEffect(logCPM, batch = replicate, design = model.matrix(~0+time))
@@ -232,64 +258,12 @@ if(output=="T"){
   write.csv(x,file=paste0(tf,"/logCPM",Projectno,".csv"))}
 ```
 
-
-### PCA analysis
-```{r PCA,eval=F}
-library(factoextra)
-library(PCAtools)
-pca <- prcomp(t(logCPM), scale=T)
-fviz_eig(pca)
-p<-fviz_pca_ind(pca,
-             col.ind = group, 
-             palette = as.character(levels(group.col)),
-             addEllipses = TRUE, 
-             ellipse.type = "confidence",
-             legend.title = "Group",
-             repel = TRUE,title="PCA result of RNA counts"
-             )+theme_bw()+
-  theme(title = element_text(size=14,face="bold",hjust = 0.5))+
-  labs(x = "PC1",y = "PC2")+
-  theme(panel.grid=element_blank(),panel.border=element_blank(),
-        axis.line=element_line(size=1,colour="black"))
-
-rownames(samples)<-samples$sample
-p <- pca(logCPM, metadata = samples)
-pairsplot(p,
-    components = getComponents(p, c(1:4)),
-    triangle = TRUE, trianglelabSize = 12,
-    hline = 0, vline = 0,
-    pointSize = 2,
-    #gridlines.major = FALSE, gridlines.minor = FALSE,
-    colby =group_name,colkey=as.character(levels(group.col)),
-    title = 'Pairs PCA plot', titleLabSize=15,plotaxes = FALSE,
-    margingaps = unit(c(-0.01, -0.01, -0.01, -0.01), 'cm'),
-    legendPosition = "right",legendLabSize=8,legendIconSize = 2)
-
-pairsplot(p,
-    components = getComponents(p, c(1:4)),
-    triangle = TRUE, trianglelabSize = 12,
-    hline = 0, vline = 0,
-    pointSize = 2,
-    #gridlines.major = FALSE, gridlines.minor = FALSE,
-    colby =group2_name,colkey=as.character(levels(as.factor(group.col2))),
-    title = 'Pairs PCA plot', titleLabSize=15,plotaxes = FALSE,
-    margingaps = unit(c(-0.01, -0.01, -0.01, -0.01), 'cm'),
-    legendPosition = "right",legendLabSize=8,legendIconSize = 2)
-
-```
-
-### RLE plot
-```{r RLE,eval=F}
-library(EDASeq)
-plotRLE(logCPM,col=as.character(group.col),las=2)
-```
-
 ## 5.2 BCV plot
 ```{r}
 design<-model.matrix(~0+time+replicate)
 ```
 
-```{r BCV,eval=F}
+```{r BCV,eval=T}
 Disp<-estimateDisp(count_filtered, design, robust=TRUE)
 plotBCV(Disp)
 table(Disp$prior.df==min(Disp$prior.df))
@@ -374,7 +348,7 @@ fit_cont$genes$EntrezID<-x$ENTREZID[match(fit_cont$genes$gene_name,x$SYMBOL)]
 ```
 
 
-```{r,eval=F}
+```{r,eval=T}
 go_all<-data.frame()
 for(i in 1:(length(time_point)-1)){
   go_res<-goana(fit_cont,species = "Hs",geneid=fit_cont$genes$EntrezID,coef=colnames(contrast)[i])
@@ -385,9 +359,13 @@ go_all$project<-Projectno
 go_all<-subset(go_all,P.Up<0.05|P.Down<0.05)
 
 if(output=="T"){write.csv(go_all,paste0(tf,"/3_GO",Projectno,".csv"))}
+
+DT::datatable(go_all)
 ```
+
+
 ### KEGG
-```{r,eval=F}
+```{r,eval=T}
 kegg_all<-data.frame()
 for(i in 1:(length(time_point)-1)){
   kegg_res<-kegga(fit_cont,species = "Hs",geneid=fit_cont$genes$EntrezID,coef=colnames(contrast)[i])
@@ -398,16 +376,20 @@ kegg_all$project<-Projectno
 kegg_all<-subset(kegg_all,P.Up<0.05|P.Down<0.05)
 
 if(output=="T"){write.csv(kegg_all,paste0(tf,"/3_KEGG",Projectno,".csv"))}
+
+DT::datatable(kegg_all)
 ```
 
 ### Msigdb
 ```{r,eval=F}
+# save human database for quick access
 library(msigdb)
 msigdb.hs = getMsigdb(org = 'hs', id = 'EZID', version = '7.5')
 save(msigdb.hs,file=paste0(tf,"/msigdb_hs.RData"))
 ```
 
-```{r,eval=F}
+```{r,eval=T}
+library(msigdb)
 load(file=paste0(tf,"/msigdb_hs.RData"))
 #retrieve collections
 a<-c("h","c1" ,"c2", "c3", "c4", "c5", "c6", "c7" ,"c8"  )
@@ -427,12 +409,14 @@ for( j in 1:length(a)){
 fry_all[,3:6]<-lapply(fry_all[,3:6],as.numeric)
 fry_all$project<-Projectno
 if(output=="T"){write.csv(fry_all,paste0(tf,"/3_Msigdb",Projectno,".csv"))}
-```
 
+DT::datatable(fry_all)
+```
 
 ## 5.4 Visualization
 ### Heatmap
-```{r DE visulization, paged.print=FALSE,eval=F}
+The heatmap of DE genes and top 10 de genes in each comparison group.
+```{r DE visulization, paged.print=FALSE, eval=T}
 #heatmap annotation
 GeneName<-function(x){
   return(fcanno$gene_name[match(x,fcanno$GeneID)])
@@ -440,11 +424,7 @@ GeneName<-function(x){
 
 logCPM_id<-logCPM
 rownames(logCPM_id)<-count_filtered$genes$gene_name[match(rownames(logCPM),rownames(count_filtered))]
-  
-ann_col<-data.frame(Group=factor(group[y]))
-rownames(ann_col)<-make.names(colnames(logCPM_id)[y],unique=T)
-#ann_col$Time<-samples$t
-  
+
 mygroup<-palette.colors(n=nlevels(group), palette = "Tableau 10")  
 names(mygroup)<- levels(group)
 mycolors<-list(Expr=c('Down'='steelblue','Up'='lightcoral'),
@@ -459,10 +439,15 @@ for(i in 1:ncol(contrast)){
   y<-match(samples$sample,colnames(logCPM))
   x<-match(rownames(DE_res_sub),rownames(logCPM))
   x_10<-match(rownames(DE_res_sub_10),rownames(logCPM))
+  
+  ann_col<-data.frame(Group=factor(group[y]))
+rownames(ann_col)<-make.names(colnames(logCPM_id)[y],unique=T)
+#ann_col$Time<-samples$t
+  
 
   pheatmap(logCPM_id[x,y],
-  annotation_col=ann_col,
-  annotation_row=ann_row,
+  #annotation_col=ann_col,
+  #annotation_row=ann_row,
   show_rownames=F,
   scale='row',
   border_color=NA,
@@ -477,8 +462,8 @@ for(i in 1:ncol(contrast)){
 }
  
   pheatmap(logCPM_id[x_10,y],
-  annotation_col=ann_col,
-  annotation_row=ann_row,
+  #annotation_col=ann_col,
+  #annotation_row=ann_row,
   show_rownames=T,
   scale='row',
   border_color=NA,

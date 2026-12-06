@@ -1,28 +1,49 @@
 ---
-title: "DE analysis for meta RNA project"
+title: "1.1-1	META-ANALYSIS OF RNA-SEQ DATA OF TNF-TREATED HUMAN CELL LINES - P2"
 output:
   html_document:
-    df_print: paged
-editor_options:
-  chunk_output_type: inline
+    theme: flatly
+    code_folding: "hide"
+    toc: yes
+    toc_float:
+      collapsed: true
 ---
 
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  message = FALSE,   # Hide loading messages
+  warning = FALSE,   # Hide warnings
+  #echo = FALSE,      # Hide code
+  results = 'asis'   # Hide output
+)
+```
+
+My study aims to investigate TNF-induced transcriptomic and proteomic variations across diverse human cell lines using publicly available datasets. By integrating data from multiple cell lines and omics platforms, this work seeks to identify universal TNF molecular signatures that can accurately score TNF activation and have potential applications in understanding and addressing human diseases.
+
+This script is the first step in meta-analysis of RNA-seq data and is the downstream analysis of RNA-seq datasets. It analyses RNA-seq count matrix with steps including filtering, normalization, DE analysis using limma voom, pathway enrichment using GO, KEGG, Msigdb to get DE gene lists and functional enrichment results.
+
 # 1.Data generation
+This step loads packages and data to be processed. It defines paths of input and output.
+
 ## 1.1 Sequence quality control
 ```{r}
-library(Rsubread)
 library(limma)
 library(edgeR)
 library(ggplot2)
 library(org.Hs.eg.db)
 library(pheatmap)
 library(export)
+library(clusterProfiler)
 ```
 
 ```{r, cache=TRUE}
-ff<-"W:/2022Meta/Figure/RNA"#figures
-tf<-"W:/2022Meta/Table/RNA"#tables
-wd<-"W:/2022Meta/Data/RNA"
+path="W:/2022Meta"
+# path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+
+wd<-paste0(path,"/Data/RNA")
+ff<-paste0(path,"/Figure/RNA")#figures
+tf<-paste0(path,"/Table/RNA")#tables
 
 Projectno<-2 #project number
 group_name<-"group"
@@ -56,9 +77,15 @@ fc[,7:ncol(fc)]<-x
 names(fc)[7:ncol(fc)]<-samples$sra
 ```
 
-## 1.2 Align sequences
-## 1.3 Gene counting
-## 1.4 Gene annotation
+The input is the count table computed using featureCount, with annotations of samples.
+```{r}
+DT::datatable(head(fc))
+DT::datatable(samples)
+```
+
+## 1.2 Gene annotation
+Genes are annotated according to ENSEMBL release 104 to check coding and non-coding genes.
+
 ```{r gene-anno-table}
 load(file=paste0(wd,"/fcanno.RData"))
 #make a DGElist and calculate RPKM
@@ -84,7 +111,11 @@ time<-group2
 ```
 
 # 2.Quality control
+Before doing DE analysis, genders of samples are checked and gender genes need to be removed.
+
 ## 2.1 Sample gender
+Females have high XIST expression, while males have 0-low XIST expression.
+
 ```{r sample-gender,eval=T}
 xistid<-fcanno$GeneID[grep("XIST",fcanno$gene_name)]
 xist_counts<-as.numeric(RPKM[which(row.names(RPKM)==xistid),])#use RPKM counts rather than raw counts
@@ -93,18 +124,10 @@ xist_counts
 barplot(xist_counts, names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)
 ```
 
-## 2.2 Check ADO gene
-## 2.3 Cell types
-```{r cell-type}
-#Already known the cell type. Tumor cancer cells.
-```
-
 # 3.Filtering
-## 3.1 Remove gender genes
-```{r romove-gender}
-```
+## 3.1 Expression-based filtering
+Non-coding and lowly expressed genes are removed from further steps.
 
-## 3.2 Expression-based filtering
 ```{r filter-expression}
 #filter TEC genes
 raw_count <- raw_count[raw_count$genes$gene_type!="TEC",,keep.lib.sizes=FALSE]
@@ -119,6 +142,8 @@ barplot(zero, names.arg = samples$sample, las=2, col=as.character(group.col), ce
 ```
 
 # 4.normalization
+TMM normalization is applied on the filtered count table. The normalized table is printed as following.
+
 ```{r count_filtered<-zation, paged.print=FALSE}
 #TMM normalization
 count_filtered<-calcNormFactors(count_filtered)
@@ -131,6 +156,8 @@ if(output=="T"){
   write.csv(x,file=paste0(tf,"/logCPM",Projectno,".csv"))}
 ```
 
+## Plot library size
+Library size of all samples and within each group is plotted to determine which limma pipeline to be used. If there is big variation in library sizes, voom is needed in DE analysis.
 
 ```{r,eval=F}
 #plot library size
@@ -148,7 +175,9 @@ count_filtered$samples[,1:3]
 ```
 
 
-## ado
+## Plot expression of ADO
+I am interested in the variation of ADO gene expression with and without TNF treatment
+
 ```{r,eval=T}
 #plot logCPM of ADO
 adoid<-fcanno$GeneID[grep("^ADO$",fcanno$gene_name)]
@@ -183,8 +212,12 @@ mean(RPKM[,1])
 ```
 
 # 5.Data exploration
+After filtering and normalization, I am able to make MDS plot to see the clustering of samples and do DE analysis.
+
 ## 5.1 MDS plot
 ### MDS plot
+MDS plots are made to see the clustering of samples on different dimensions. Samples are colored by groups or other metadata.
+
 ```{r,MDS,eval=F}
 plotMDS(count_filtered,col=as.character(group.col))
 plotMDS(count_filtered,col=as.character(group.col2),
@@ -366,7 +399,10 @@ go_all$project<-Projectno
 go_all<-subset(go_all,P.Up<0.05|P.Down<0.05)
 
 if(output=="T"){write.csv(go_all,paste0(tf,"/3_GO",Projectno,".csv"))}
+
+DT::datatable(go_all)
 ```
+
 ### KEGG
 ```{r,eval=T}
 kegg_all<-data.frame()
@@ -379,6 +415,8 @@ kegg_all$project<-Projectno
 kegg_all<-subset(kegg_all,P.Up<0.05|P.Down<0.05)
 
 if(output=="T"){write.csv(kegg_all,paste0(tf,"/3_KEGG",Projectno,".csv"))}
+
+DT::datatable(kegg_all)
 ```
 
 ### Msigdb
@@ -389,7 +427,8 @@ save(msigdb.hs,file=paste0(tf,"/msigdb_hs.RData"))
 ```
 
 
-```{r,eval=F}
+```{r,eval=T}
+library(msigdb)
 load(file=paste0(tf,"/msigdb_hs.RData"))
 #retrieve collections
 a<-c("h","c1" ,"c2", "c3", "c4", "c5", "c6", "c7" ,"c8"  )
@@ -409,11 +448,16 @@ for( j in 1:length(a)){
 fry_all[,3:6]<-lapply(fry_all[,3:6],as.numeric)
 fry_all$project<-Projectno
 if(output=="T"){write.csv(fry_all,paste0(tf,"/3_Msigdb",Projectno,".csv"))}
+
+DT::datatable(fry_all)
 ```
+
 
 ## 5.4 Visualization
 ### Heatmap
-```{r DE visulization, paged.print=FALSE,eval=F}
+The heatmap of DE genes and top 10 de genes in each comparison group.
+
+```{r DE visulization, paged.print=FALSE,eval=T}
 #heatmap annotation
 GeneName<-function(x){
   return(fcanno$gene_name[match(x,fcanno$GeneID)])
@@ -421,16 +465,13 @@ GeneName<-function(x){
 
 logCPM_id<-logCPM
 rownames(logCPM_id)<-count_filtered$genes$gene_name[match(rownames(logCPM),rownames(count_filtered))]
-  
-ann_col<-data.frame(Group=factor(group[y]))
-rownames(ann_col)<-make.names(colnames(logCPM_id)[y],unique=T)
-#ann_col$Time<-samples$t
-  
+
 mygroup<-palette.colors(n=nlevels(group), palette = "Tableau 10")  
 names(mygroup)<- levels(group)
 mycolors<-list(Expr=c('Down'='steelblue','Up'='lightcoral'),
                 #Time=c('gray92','#F28E2B',"orange")[1:length(time_point)],
                Group=mygroup)
+
 
 
 #heatmap
@@ -440,10 +481,14 @@ for(i in 1:ncol(contrast)){
   y<-match(samples$sample,colnames(logCPM))
   x<-match(rownames(DE_res_sub),rownames(logCPM))
   x_10<-match(rownames(DE_res_sub_10),rownames(logCPM))
+  
+  ann_col<-data.frame(Group=factor(group[y]))
+rownames(ann_col)<-make.names(colnames(logCPM_id)[y],unique=T)
+#ann_col$Time<-samples$t
 
   pheatmap(logCPM_id[x,y],
-  annotation_col=ann_col,
-  annotation_row=ann_row,
+  # annotation_col=ann_col,
+  # annotation_row=ann_row,
   show_rownames=F,
   scale='row',
   border_color=NA,
@@ -458,8 +503,8 @@ for(i in 1:ncol(contrast)){
 }
  
   pheatmap(logCPM_id[x_10,y],
-  annotation_col=ann_col,
-  annotation_row=ann_row,
+  # annotation_col=ann_col,
+  # annotation_row=ann_row,
   show_rownames=T,
   scale='row',
   border_color=NA,
