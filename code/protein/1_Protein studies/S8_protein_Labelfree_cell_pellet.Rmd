@@ -13,15 +13,15 @@ knitr::opts_chunk$set(cache = TRUE, warnings=FALSE, echo=FALSE)
 ```
 
 ```{r}
-ff<-"W:/2022Meta/Figure/protein"#figures
-tf<-"W:/2022Meta/Table/protein"#tables
-wd<-"W:/2022Meta/Data/protein/8/cell_pellet"
-# ff<-"/home/users/allstaff/zhang.yim/2022Meta/Figure/protein"
-# wd<-"/home/users/allstaff/zhang.yim/2022Meta/Data/protein/3"
-# tf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/protein"
-# wd<-"/Users/yumi/Downloads/protein/3"
-# tf<-paste0(wd,"/Table")
-# ff<-paste0(wd,"/Figure")
+path="W:/2022Meta"
+# path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+
+projectno<-8
+wd<-paste0(path,"/Data/protein/",projectno,"/cell_pellet")
+ff<-paste0(path,"/Figure/protein")#figures
+tf<-paste0(path,"/Table/protein")#tables
+
 dir.create(ff,showWarnings = F)
 dir.create(tf,showWarnings = F)
 omics="protein"
@@ -72,6 +72,7 @@ colnames(data)<-c(1:ncol(data))
 rownames(data)<-full_data$Majority.protein.IDs
 # Overview of data
 head(data)
+#write.csv(data,paste0(tf,"/1_exp",substr(Projectno,1,1),".csv"))
 ```
 
 ## metadata
@@ -88,6 +89,7 @@ for (i in 1:length(time_point)) {
 }
 colnames(data)<-samples$sample
 time<-as.factor(samples$time)
+samples
 ```
 
 ## anno
@@ -101,9 +103,8 @@ y<-bitr(anno$uniprot, fromType="UNIPROT", toType="SYMBOL", OrgDb="org.Hs.eg.db")
 anno$EntrezID<-x$ENTREZID[match(anno$uniprot,x$UNIPROT)]
 anno$gene_name<-y$SYMBOL[match(anno$uniprot,y$UNIPROT)]
 ```
-
+## define group and colors
 ```{r}
-#define group and colors
 group <- as.factor(samples$group)
 group.col <- group
 levels(group.col) <- pokepal(pokemon = 137, spread = nlevels(group))
@@ -176,17 +177,18 @@ E
 
 ```{r}
 #filter based on numbers of samples with expression. at least half for each group
+ratio=1
 E_filtered<-E
 E_filtered$E[is.na(E_filtered$E) ==T] <- 0
 x<-c() #to remove
 for(i in unique(group)){
   d=which(samples$group==i)
-  x1<-apply(E_filtered$E[,d],1,function(x) sum(x==0)> (0.5*length(d)) )
+  x1<-apply(E_filtered$E[,d],1,function(x) sum(x==0)>= (ratio*length(d)) )
   x1<-which(x1==T)
   x<-unique(append(x,x1))
 }
 
-E_filtered<-E_filtered[-x,] #6113
+E_filtered<-E_filtered[-x,] 
 print(paste0("Filter 1 removed ",nrow(data)-nrow(E_filtered)," features"))
 
 #filter based on coefficient of variance filter out the last 5% of proteins
@@ -223,10 +225,10 @@ E_filtered$E[E_filtered$E == 0] <- NA
 ```{r}
 #par(mfrow=c(1,1))
 boxplot(E_filtered$E^(0.2), names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7,main="beforeNorm")
-if(output=="T"){graph2ppt(width=2,height=4,file=paste0(ff,"/1_box",Projectno,".pptx"))}
+if(output=="T"){graph2ppt(width=3,height=4,file=paste0(ff,"/1_box",Projectno,".pptx"))}
 E_norm <- normalizeBetweenArrays(E_filtered, method="quantile") #this function will log 2 the ElistRaw data
 boxplot(E_norm$E, names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7,main="afterNorm")
-if(output=="T"){graph2ppt(width=2,height=4,file=paste0(ff,"/1_boxN",Projectno,".pptx"))}
+if(output=="T"){graph2ppt(width=3,height=4,file=paste0(ff,"/1_boxN",Projectno,".pptx"))}
 
 x<-cbind(E_norm$E[,1:6]-E_norm$E[,13:18],E_norm$E[,7:12]-E_norm$E[,19:24])
 boxplot(x, names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)
@@ -255,6 +257,20 @@ library(dplyr)
 x<-E_norm$E[is.na(E_norm$E)==F]
 shapiro.test(sample(x,5000))
 ```
+## correlation of sample expressions
+```{r,eval=F}
+#install.packages("ggcorrplot")
+library(ggcorrplot)
+
+cor.exp<-cor(E_norm$E,use = "complete.obs")
+ggcorrplot(cor.exp,
+           hc.order = TRUE,
+           type = "lower",
+           lab = TRUE)
+
+# very high --- 0.99-0.97
+```
+
 
 ## MDS
 
@@ -277,8 +293,9 @@ levels(group2.col) <- pokepal(pokemon = 154, spread = nlevels(group2))
 ```
 
 ```{r}
+#output="T"
 plotMDS(E_norm$E,col=as.character(group.col),main="Condition")
-if(output=="T"){graph2ppt(width=3,height=3,file=paste0(ff,"/1_MDS",Projectno,".pptx"))}
+if(output=="T"){graph2ppt(width=4,height=4,file=paste0(ff,"/1_MDS",Projectno,".pptx"))}
 
 plotMDS(E_norm$E,col=as.character(group.col2),main="Replicate")
 legend("bottomright", inset=.02, title="Replicate",as.character(levels(as.factor(samples$replicate))), fill=levels(group.col2), horiz=TRUE, cex=0.8)
@@ -379,7 +396,7 @@ for(i in 1:(length(time_point)-1)){
   DE_genelist1<-rbind(DE_genelist1,DE_res[[i]])
 }
 names(DE_res)<-colnames(contrast)
-if(output=="T"){write.csv(DE_genelist1,paste0(tf,"/2_DEgenelist_all",Projectno,".csv"))}
+if(output=="T"){write.csv(DE_genelist1,paste0(tf,"/1_DEgenelist_all",substr(Projectno,1,1),".csv"))}
 ```
 
 ## RP
@@ -456,7 +473,6 @@ if(output=="T"){write.csv(kegg_all,paste0(tf,"/3_KEGG",Projectno,".csv"))}
 
 ```{r,eval=F}
 kegg_all<-subset(kegg_all,P.Up<0.05|P.Down<0.05)
-kegg_all$Pathway<-rownames(kegg_all)
 kegg_all$direction<-"Up"
 kegg_all$direction[which(kegg_all$P.Down<0.05)]<-"Down"
 kegg_all$direction[which(kegg_all$P.Down<0.05&kegg_all$P.Up<0.05)]<-"Both"
@@ -473,8 +489,9 @@ ggplot(gotab,aes(y=logP,x=Pathway,fill=direction))+
   geom_bar(stat="identity")+
   ylab("-logP")+
   scale_fill_manual(values= c("Up" = "coral1",
-                               "Down" = "darkolivegreen3"))+
+                               "Down" = "darkolivegreen3","Both"="skyblue"))+
   labs(title="KEGG")+
   coord_flip()+
   theme_classic()
+if(output=="T"){graph2ppt(width=6,height=4,file=paste0(ff,"/1_KEGG",Projectno,".pptx"))}
 ```

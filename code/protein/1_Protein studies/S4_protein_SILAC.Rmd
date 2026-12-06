@@ -7,25 +7,27 @@ output:
 
 ```{r}
 Projectno<-4
-ff<-"W:/2022Meta/Figure/protein"#figures
-tf<-"W:/2022Meta/Table/protein"#tables
-wd<-paste0("W:/2022Meta/Data/protein/",Projectno)
-#fd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/Figure/protein"
-#wd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/Data/RNA"
-#tf<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/Table/RNA"
- # wd<-paste0(/Users/yumi/Downloads/protein/",Projectno)
- # tf<-paste0(wd,"/Table")
- # ff<-paste0(wd,"/Figure")
+path="W:/2022Meta"
+# path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+
+wd<-paste0(path,"/Data/protein/",Projectno)
+ff<-paste0(path,"/Figure/protein")#figures
+tf<-paste0(path,"/Table/protein")#tables
+
 dir.create(ff,showWarnings = F)
 dir.create(tf,showWarnings = F)
 
 omics="protein"
 software=""
-output<-"T"  #T or F
+output<-"F"  #T or F
 
 library(limma)
 library(palettetown)
 library(export)
+library(org.Hs.eg.db)
+library(clusterProfiler)
+library(ggplot2)
 ```
 
 # i limma
@@ -36,7 +38,7 @@ full_data <-read.csv(paste0(wd,"/protein.csv"))
 idcol<-grep("Majority",names(full_data))
 genecol<-grep("Gene.names",names(full_data))
 expcol<-c(1:2)
-full_data[full_data=="NaN"] <- 0
+full_data[full_data=="NaN"] <- NA
 nrow(full_data)
 names(full_data)[idcol]<-c("protein_name")
 
@@ -47,7 +49,12 @@ full_data[,idcol] <- id
 x<-duplicated(id)
 sum(x==TRUE)
 
+data_na<- as.matrix(full_data[,expcol])
+na<-is.na(data_na)
+
 data <- as.matrix(full_data[,expcol])
+data[is.na(data)] <- 0
+data<- data  # i suspect the ratio is control vs treated
 rownames(data)<-make.names(full_data$protein_name)
 head(data)
 ```
@@ -97,7 +104,7 @@ time<-as.factor(samples$time)
 ## NA proportion
 ```{r}
 # level of missing values
-zero<-apply(data,2,function(x){sum(x==0)/length(x)})
+zero<-apply(data_na,2,function(x){sum(is.na(x))/length(x)})
 barplot(zero, names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)
 if(output=="T"){graph2ppt(width=2,height=3,file=paste0(ff,"/1_NA",Projectno,".pptx"))}
 colSums(data==0)
@@ -122,7 +129,7 @@ E
 
 ## filter
 ```{r}
-#filter based on numbers of samples with expression. at least 3 for each group
+# no filter
 n=1
 E_filtered<-E
 x<-apply(E_filtered$E,1,function(x) sum(x==0)<=ncol(E)*n)
@@ -144,7 +151,7 @@ if(output=="T"){graph2ppt(width=2,height=3,file=paste0(ff,"/1_libsize",Projectno
 ```
 ## missing values
 ```{r}
-E_filtered$E[E_filtered$E == 0] <- NA
+E_filtered$E[na] <- NA
 ```
 
 # 3. Normalization
@@ -209,7 +216,9 @@ if(output=="T"){graph2pdf(width=4,height=4,file=paste0(ff,"/1_heat",Projectno,".
 
 
 # 4. DE
-```{r}
+
+
+```{r,eval=F}
 n=0.9
 x<-E_norm$E
 y<-x[is.na(x)==F]
@@ -253,10 +262,60 @@ if(output=="T"){write.csv(rpres,paste0(tf,"/2_PR",Projectno,".csv"))}
 if(output=="T"){write.csv(rpres2,paste0(tf,"/2_LimmaPR",Projectno,".csv"))}
 ```
 
+```{r}
+a=matrix(c(1,1,1,5,
+           1,1,1,0,
+           -1,1,-1,0,
+           1,1,1,-1,
+           -1,1,-5,0),nrow=10,ncol=2)
+rownames(a)=paste0("A",1:10)
+colnames(a)<-paste0("S",1:2)
+
+fit <- lmFit(a)
+fit_cont <- eBayes(fit, trend=F,robust=T)#robust---variable genes,trend----
+plotSA(fit_cont)
+DT <- decideTests(fit_cont)
+x<-summary(DT)
+x
+topTable(fit_cont)
+cor(data)
+```
+## paper method
+```{r}
+E_norm$E[na]<-NA
+# https://pmc.ncbi.nlm.nih.gov/articles/PMC5409197/
+sd1<-sd(E_norm$E[,1],na.rm=T)
+sd2<-sd(E_norm$E[,2],na.rm=T)
+m1<-median(E_norm$E[,1],na.rm=T)
+m2<-median(E_norm$E[,2],na.rm=T)
+
+difftab<- as.data.frame(E_norm$E)
+difftab$de1<-""
+difftab$de2<-""
+difftab$de<-""
+
+difftab$de1 [which(E_norm$E[,1]> (m1+1.96^sd1))] <-"Up"
+difftab$de1 [which(E_norm$E[,1]< (m1-1.96^sd1))] <-"Down"
+difftab$de2 [which(E_norm$E[,2]> (m2+1.96^sd2))] <-"Up"
+difftab$de2 [which(E_norm$E[,2]< (m2-1.96^sd2))] <-"Down"
+
+difftab$de[which(difftab$de1=="Up"&difftab$de2=="Up")]<-"Up"
+difftab$de[which(difftab$de1=="Down"&difftab$de2=="Down")]<- "Down"
+difftab$gene<-anno$gene_name[match(rownames(difftab),anno$uniprot)]
+
+diff.gene<-difftab[difftab$de!="",]
+diff.gene$gene<-anno$gene_name[match(rownames(diff.gene),anno$uniprot)]
+```
+
+
+
 # limma
 ```{r}
-fit <- lmFit(E_norm$E)
-fit$genes<-E_norm$genes
+E_norm$E[na]<-NA
+E_norm1<-E_norm
+
+fit <- lmFit(E_norm1$E)
+fit$genes<-E_norm1$genes
 #contrast
 fit_cont <- eBayes(fit, trend=F,robust=T)#robust---variable genes,trend----
 plotSA(fit_cont)
@@ -281,13 +340,23 @@ for(i in 1){
   DE_res<-append(DE_res,list(topTable(fit_cont, coef = colnames(fit_cont$coefficients)[i], n=Inf)))
   DE_genelist<-rbind(DE_genelist,DE_res[[i]])
 }
-if(output=="T"){write.csv(DE_genelist,paste0(tf,"/2_DEgenelist_all",Projectno,".csv"))}
+if(output=="T"){write.csv(DE_genelist,paste0(tf,"/1_DEgenelist_all",Projectno,".csv"))}
 ```
 
 ```{r,eval=F}
 #check deps
 x<-E_norm$E
 x[grep("Q95604",rownames(x)),]
+
+#check missingness
+miss<-c()
+for(i in 1:nrow(DE_genelist)){
+  a<-data[which(rownames(data)==DE_genelist$uniprot[i]),]
+  n<-sum(a==0)
+  miss<-append(miss,n)
+}
+misstab<-data.frame(uniprot=DE_genelist$uniprot,miss=miss,p=DE_genelist$adj.P.Val)
+
 ```
 
 
@@ -329,6 +398,7 @@ ggplot(gotab,aes(y=logP,x=Term,fill=direction))+
   theme_classic()
 ```
 
+###KEGG
 ```{r,eval=T}
 kegg_all<-data.frame()
 kegg_all<-kegga(fit_cont,species = "Hs",geneid=fit_cont$genes$EntrezID)
@@ -339,20 +409,54 @@ if(output=="T"){write.csv(kegg_all,paste0(tf,"/3_KEGG",Projectno,".csv"))}
 ```
 
 ```{r,eval=F}
+#tnf_kegg_genes
+tnf_kegg_genes <- c(
+  "TNF", "TNFRSF1A", "TNFRSF1B",      # Ligand and receptors
+  "TRADD", "TRAF2", "TRAF5", "RIPK1", "FADD",   # Adaptor proteins
+  "CHUK", "IKBKB", "IKBKG",           # IKK complex
+  "NFKBIA", "NFKBIE", "NFKB1", "NFKB2", "RELA", "RELB",  # NF-κB module
+  "MAP3K7", "TAB1", "TAB2",           # TAK1 complex
+  "MAP2K7", "MAP2K4",                 # MKKs
+  "MAPK8", "MAPK9", "MAPK10", "MAPK14",  # JNKs, p38
+  "FOS", "JUN", "ATF2",               # AP-1 transcription factors
+  "TNFAIP3", "TNFAIP2", "TNFAIP6", "TNFAIP8",  # TNF inducible proteins
+  "CASP8", "CASP3",                   # Apoptosis
+  "BIRC2", "BIRC3", "XIAP",           # IAPs
+  "CYLD", "RIPK3", "MLKL",            # Necroptosis
+  "CCL2", "CXCL8", "IL6", "ICAM1", "VCAM1", "MMP9", "PTGS2",  # Inflammatory genes
+  "IRF1", "STAT1", "SOCS3", "NOD2"    # Cytokine & stress response
+)
+
+tnf_table<-DE_genelist[which(DE_genelist$gene_name%in%tnf_kegg_genes),]
+tnf_table[which(tnf_table$adj.P.Val<0.05),]
+
+tnf_kegg_entrez_ids <- c("7124", "7132", "7133", "8717", "7186", "7189", "8737", "8772", "1147", "3551", "8517", "4792", "4794", "4790", "4791", "5970", "5971", "6885", "10454", "23118", "6416", "6845", "5599", "5601", "5602", "1432", "2353", "3725", "1386", "841", "836", "329", "330", "331", "1540", "197259", "11035", "7128", "7127", "7130", "25816", "3576", "3569", "6347", "3383", "7412", "5743", "4318", "9021", "64127", "3659", "6772")
+
+tnf_table<-DE_genelist[which(DE_genelist$EntrezID%in%tnf_kegg_entrez_ids),]
+tnf_table[which(tnf_table$adj.P.Val<0.05),]
+```
+
+
+```{r,eval=F}
 n=20
 kegg_all<-subset(kegg_all,P.Up<0.05|P.Down<0.05)
 kegg_all$direction<-"Up"
 kegg_all$direction[which(kegg_all$P.Down<0.05)]<-"Down"
 kegg_all$direction[which(kegg_all$P.Down<0.05&kegg_all$P.Up<0.05)]<-"Both"
+
 kegg_all$Gene_ratio<-0
 kegg_all$Gene_ratio[which(kegg_all$P.Down<0.05)]<-kegg_all$Down[which(kegg_all$P.Down<0.05)]/kegg_all$N[which(kegg_all$P.Down<0.05)]
 kegg_all$Gene_ratio[which(kegg_all$P.Up<0.05)]<-kegg_all$Up[which(kegg_all$P.Up<0.05)]/kegg_all$N[which(kegg_all$P.Up<0.05)]
+
 kegg_all$P<-apply(kegg_all[,which(names(kegg_all)%in%c("P.Up","P.Down"))],1,min)
 kegg_all<-arrange(kegg_all,P)
 kegg_all$Pathway<-factor(kegg_all$Pathway,levels=unique(kegg_all$Pathway))
+
 gotab<-kegg_all[unique(order(kegg_all$P.Up)[1:n],order(kegg_all$P.Down)[1:n]),]
+#gotab<-rbind(gotab,kegg_all[grep("TNF",kegg_all$Pathway),])
 gotab$P<-rowMin(as.matrix(gotab[,5:6]))
 gotab$logP<- -log10(gotab$P)
+
 ggplot(gotab,aes(y=logP,x=Pathway,fill=direction))+
   geom_bar(stat="identity")+
   labs(y="-log10P",fill="Direction")+
@@ -360,8 +464,10 @@ ggplot(gotab,aes(y=logP,x=Pathway,fill=direction))+
                                "Down" = "darkolivegreen3","Both"="skyblue"))+
   coord_flip()+
   theme_classic()
-if(output=="T"){graph2ppt(width=7,height=4,file=paste0(ff,"/1_KEGG",Projectno,".pptx"))}
+if(output=="T"){graph2ppt(width=5.7,height=4,file=paste0(ff,"/1_KEGG",Projectno,".pptx"))}
 ```
+
+
 
 ## rp
 ```{r eval=FALSE, include=FALSE}

@@ -6,36 +6,36 @@ output:
 ---
 
 ```{r}
-ff<-"W:/2022Meta/Figure/protein"#figures
-tf<-"W:/2022Meta/Table/protein"#tables
-wd<-"W:/2022Meta/Data/protein/3"
-# ff<-"/home/users/allstaff/zhang.yim/2022Meta/Figure/protein"
-# wd<-"/home/users/allstaff/zhang.yim/2022Meta/Data/protein/3"
-# tf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/protein"
-# wd<-"/Users/yumi/Downloads/protein/3"
-# tf<-paste0(wd,"/Table")
-# ff<-paste0(wd,"/Figure")
+Projectno<-3
+
+path="W:/2022Meta"
+# path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+
+wd<-paste0(path,"/Data/protein/",Projectno)
+ff<-paste0(path,"/Figure/protein")#figures
+tf<-paste0(path,"/Table/protein")#tables
+
+dir.create(wd,showWarnings = F)
 dir.create(ff,showWarnings = F)
 dir.create(tf,showWarnings = F)
-Projectno<-3
+
 idcol<-1
 expcol <- c(6:12)
 omics="protein"
-software <- "FragPipe"
-output<-"T"  #T or F
+software="FragPipe"
+output<-"F"  #T or F
 
-library(limma)
-#library(ComplexHeatmap)
-#library(MSstatsTMT)
-library(preprocessCore)
-library(org.Hs.eg.db)
-library(clusterProfiler)
-library(ggplot2)
+pack=c("ggplot2","limma","clusterProfiler","export","org.Hs.eg.db","palettetown")
+# BiocManager::install(pack)
+lapply(pack,library,character.only = T,verbose=F)
+
+# pack1=c("ComplexHeatmap","MSstatsTMT","preprocessCore")
+# lapply(pack1,library,character.only = T,verbose=F)
 ```
 
 
 
-# i limma
 # 1. Load data
 ```{r}
 full_data <-read.delim(
@@ -59,22 +59,34 @@ samples$time<-as.character(samples$time)
 for (i in 1:length(time_point)) {
   samples$time[which(samples$time==time_point[i])]<-paste0("t",i-1)
 }
+
+samples<-read.csv(paste0(wd,"/../Sample_info.csv"),header=T)
+samples <- subset(samples, project==Projectno)
+samples$t<-samples$time
+samples$time<-as.factor(samples$time)
+time_point<-levels(samples$time)
+samples$time<-as.character(samples$time)
+for (i in 1:length(time_point)) {
+  samples$time[which(samples$time==time_point[i])]<-paste0("t",i-1)
+}
 ```
 
 ## anno
 ```{r}
 anno <- data.frame(uniprot=full_data[,idcol],
-                   EntrezID=NA,gene_name=NA)
+                   EntrezID=NA,gene_name=full_data$gene_name)
 x<-bitr(anno$uniprot, fromType="UNIPROT", toType="ENTREZID", OrgDb="org.Hs.eg.db")
-y<-bitr(anno$uniprot, fromType="UNIPROT", toType="SYMBOL", OrgDb="org.Hs.eg.db")
-
 anno$EntrezID<-x$ENTREZID[match(anno$uniprot,x$UNIPROT)]
-anno$gene_name<-y$SYMBOL[match(anno$uniprot,y$UNIPROT)]
-anno$gene_name<-full_data$gene_name
 ```
 ## Elist
 ```{r}
 data<- full_data[,expcol]
+names(data)<-samples$sample
+
+# calculate std dev for power calculation
+(mean(data[,1])-mean(data[,5]))/mean(apply(data,1,sd)) #effect size
+mean(apply(data,1,sd)) #0.18
+
 rownames(data)<-full_data[,idcol]
 E <- new("EList",list(E=data,genes=anno))
 E
@@ -86,6 +98,13 @@ group <- as.factor(samples$group)
 group.col <- group
 levels(group.col) <- palette.colors(n=nlevels(group), palette = "Tableau 10")
 time<-as.factor(samples$time)
+
+#define group and colors
+group <- as.factor(samples$group)
+group.col <- group
+levels(group.col) <- pokepal(pokemon = 137, spread = nlevels(group))
+#levels(group.col) <- palette.colors(n=nlevels(group), palette = "Tableau 10")
+time<-as.factor(samples$time)
 ```
 
 ## NA proportion
@@ -93,13 +112,18 @@ time<-as.factor(samples$time)
 # level of missing values
 zero<-apply(data,2,function(x){sum(x==0)/length(x)})
 barplot(zero, names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)
+if(output=="T"){graph2ppt(width=3,height=3,file=paste0(ff,"/1_NA",Projectno,"_",software,".pptx"))}
 ```
 ## density plot
 ```{r}
+plotDensities(log2(data),legend = "topright",group=group,col=levels(group.col))
+if(output=="T"){graph2ppt(width=3,height=3,file=paste0(ff,"/1_density",Projectno,"_",software,".pptx"))}
+
 plotDensities((E$E),legend = "topright")
 for(i in levels(group)){
   plotDensities((E$E)[,group==i], legend = "topright", main=i)
 }
+
 ```
 
 
@@ -115,24 +139,25 @@ E_filtered<-E_filtered[x,] #6113
 print(paste0("Filter 1 removed ",nrow(E)-nrow(E_filtered)," features"))
 
 #filter based on coefficient of variance filter out the last 5% of proteins
-thres <- 0
-cv <- apply(E_filtered$E,1,function(data) sd(data) / mean(data)*100)
-plot(density(cv))
-n<-order(cv)[1:round(length(cv)*thres)]
-E_filtered <- E_filtered [-n,]
-print(paste0("Filter 2 removed ",round(length(cv)*thres)," features"))
-cv_filtered <- apply(E_filtered$E ,1,function(data) sd(data) / mean(data)*100)
-plot(density(cv_filtered))
+# thres <- 0
+# cv <- apply(E_filtered$E,1,function(data) sd(data) / mean(data)*100)
+# plot(density(cv))
+# n<-order(cv)[1:round(length(cv)*thres)]
+# E_filtered <- E_filtered [-n,]
+# print(paste0("Filter 2 removed ",round(length(cv)*thres)," features"))
+# cv_filtered <- apply(E_filtered$E ,1,function(data) sd(data) / mean(data)*100)
+# plot(density(cv_filtered))
 ```
 
 ## lib size
 ```{r}
 #plot library size
 lib.size<-apply(E_filtered$E,2,function(x) sum(x,na.rm=T))
-barplot(lib.size,
- ylab="Library Size", names = colnames(data),
- las=3, cex.names=0.6, cex.axis=0.8, density = c(100,100),col=as.character(group.col),
+barplot(lib.size,las=2, cex.names = 0.7,
+ ylab="Sum of intensities", names = colnames(data),
+ col=as.character(group.col),
  args.legend = list(x = "topright",cex = 0.7, bty = "n"))
+if(output=="T"){graph2ppt(width=3,height=3,file=paste0(ff,"/1_libsize",Projectno,"_",software,".pptx"))}
 ```
 ## missing values
 ```{r}
@@ -142,13 +167,17 @@ E_filtered$E[E_filtered$E == 0] <- NA
 # 3. Normalization
 ```{r}
 boxplot(E_filtered$E, names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)
+if(output=="T"){graph2ppt(width=2,height=4,file=paste0(ff,"/1_box",Projectno,"_",software,".pptx"))}
+
 #E_norm <- normalize.quantile(E_filtered, method="quantile") #this function will log 2 the ElistRaw data
 E_norm<-E_filtered
 E_norm$E<-normalize.quantiles(as.matrix(E_filtered$E))
 colnames(E_norm)<-colnames(E_filtered)
 rownames(E_norm)<-rownames(E_filtered)
 boxplot(E_norm$E, names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)
-if(output=="T"){write.csv(E_norm$E,paste0(tf,"/1_log2Int",Projectno,"_",omics,"_",software,".csv"))}
+if(output=="T"){graph2ppt(width=2,height=4,file=paste0(ff,"/1_boxN",Projectno,"_",software,".pptx"))}
+
+#if(output=="T"){write.csv(E_norm$E,paste0(tf,"/1_log2Int",Projectno,"_",omics,"_",software,".csv"))}
 ```
 ## check normality
 ```{r}
@@ -159,11 +188,14 @@ shapiro.test(x[1:5000])
 
 ## MDS
 ```{r}
+# output="T"
 plotMDS(E_norm$E,col=as.character(group.col))
+if(output=="T"){graph2ppt(width=3,height=3,file=paste0(ff,"/1_MDS_",Projectno,"_",software,".pptx"))}
 ```
 ## heatmap
 ```{r}
 coolmap(E_norm$E)
+if(output=="T"){graph2pdf(width=4,height=4,file=paste0(ff,"/1_heat",Projectno,"_",software,".pdf"))}
 colSums(is.na(E_norm$E))
 ```
 
@@ -209,7 +241,7 @@ for(i in 1:(length(time_point)-1)){
   DE_genelist<-rbind(DE_genelist,subset(DE_res[[i]],adj.P.Val<0.05))
 }
 names(DE_res)<-colnames(contrast)
-if(output=="T"){write.csv(DE_genelist,paste0(tf,"/1_DEgenelist",Projectno,"_",omics,"_",software,".csv"))}
+if(output=="T"){write.csv(DE_genelist,paste0(tf,"/1_DEgenelist",Projectno,".csv"))}
 
 
 #all gene list
@@ -221,7 +253,7 @@ for(i in 1:(length(time_point)-1)){
   DE_genelist<-rbind(DE_genelist,DE_res[[i]])
 }
 names(DE_res)<-colnames(contrast)
-if(output=="T"){write.csv(DE_genelist,paste0(tf,"/2_DEgenelist_all",Projectno,"_",omics,"_",software,".csv"))}
+if(output=="T"){write.csv(DE_genelist,paste0(tf,"/1_DEgenelist_all",Projectno,".csv"))}
 ```
 
 # 5. Pathway

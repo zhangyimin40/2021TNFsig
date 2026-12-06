@@ -7,23 +7,24 @@ output:
 
 ```{r}
 Projectno<-6
-ff<-"W:/2022Meta/Figure/protein"#figures
-tf<-"W:/2022Meta/Table/protein"#tables
-wd<-paste0("W:/2022Meta/Data/protein/",Projectno)
-#fd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/Figure/protein"
-#wd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/Data/RNA"
-#tf<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/Table/RNA"
- # wd<-"/Users/yumi/Downloads/protein/6"
- # tf<-paste0(wd,"/Table")
- # ff<-paste0(wd,"/Figure")
+
+path="W:/2022Meta"
+# path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+
+wd<-paste0(path,"/Data/protein/",Projectno)
+ff<-paste0(path,"/Figure/protein")#figures
+tf<-paste0(path,"/Table/protein")#tables
+
+dir.create(wd,showWarnings = F)
 dir.create(ff,showWarnings = F)
 dir.create(tf,showWarnings = F)
 
-output<-"T"  #T or F
+output<-"F"  #T or F
 
-library(limma)
-library(palettetown)
-library(export)
+pack=c("ggplot2","limma","clusterProfiler","export","org.Hs.eg.db","palettetown")
+# BiocManager::install(pack)
+lapply(pack,library,character.only = T,verbose=F)
 ```
 
 # i limma
@@ -32,12 +33,14 @@ library(export)
 #https://www.bioconductor.org/packages/devel/bioc/vignettes/proDA/inst/doc/data-import.html#dep
 full_data <-read.csv(paste0(wd,"/protein.csv"))
 full_data[,2:5] <-full_data[,2:5]
+
+data_na <- as.matrix(full_data[,2:5])
 full_data[is.na(full_data)] <- 0
 nrow(full_data)
 names(full_data)[1]<-c("protein_name")
 #full_data[,3]<-full_data[,3]/5
 
-data <- as.matrix(full_data[,2:5])
+data<-data_na
 data[is.na(data)==T] <- 0
 rownames(data)<-full_data$protein_name
 head(data)
@@ -69,7 +72,7 @@ time<-as.factor(samples$time)
 ## NA proportion
 ```{r}
 # level of missing values
-zero<-apply(data,2,function(x){sum(x==0)/length(x)})
+zero<-apply(data_na,2,function(x){sum(is.na(x))/length(x)})
 barplot(zero, names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)
 if(output=="T"){graph2ppt(width=2,height=3,file=paste0(ff,"/1_NA",Projectno,".pptx"))}
 colSums(data==0)
@@ -121,6 +124,7 @@ E_filtered$E[E_filtered$E == 0] <- NA
 
 # 3. Normalization
 ```{r}
+# 这个文章的数据本身做了很多标准化，不再处理
 boxplot(E_filtered$E , names.arg = samples$sample, las=2, col=as.character(group.col), cex.names = 0.7)
 if(output=="T"){graph2ppt(width=2,height=4,file=paste0(ff,"/1_box",Projectno,".pptx"))}
 E_norm<-E_filtered
@@ -247,7 +251,7 @@ for(i in 1:(length(time_point)-1)){
   DE_genelist<-rbind(DE_genelist,DE_res[[i]])
 }
 names(DE_res)<-colnames(contrast)
-if(output=="T"){write.csv(DE_genelist,paste0(tf,"/2_DEgenelist_all",Projectno,".csv"))}
+if(output=="T"){write.csv(DE_genelist,paste0(tf,"/1_DEgenelist_all",Projectno,".csv"))}
 ```
 ## Compare to paper's result
 ```{r}

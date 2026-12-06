@@ -5,15 +5,18 @@ output: html_notebook
 
 
 ```{r}
-ff<-"W:/2022Meta/Figure/protein"#figures
-tf<-"W:/2022Meta/Table/protein"#tables
-wd<-paste0("W:/2022Meta/Data/protein")
-#fd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/Figure/protein"
-#wd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/Data/RNA"
-#tf<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/Table/RNA"
- # wd<-"/Users/yumi/Downloads/protein/6"
- # tf<-paste0(wd,"/Table")
- # ff<-paste0(wd,"/Figure")
+path="W:/2022Meta"
+# path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+
+wd<-paste0(path,"/Data/protein")
+ff<-paste0(path,"/Figure/protein")#figures
+tf<-paste0(path,"/Table/protein")#tables
+
+dir.create(wd,showWarnings = F)
+dir.create(ff,showWarnings = F)
+dir.create(tf,showWarnings = F)
+
 project1<-c(3) #projects with only 1 time point
 project2<-c() #those with 2 time points
 project<-c(project1,project2)
@@ -21,18 +24,43 @@ short<-paste("Project",c(3),sep="")
 long<-paste("Project",c(6),sep="")
 outputPPT<-"F"  #T or F
 
-library(ggplot2)
-library(export,quietly = T)
-library(UpSetR)       
-library(VennDiagram)
-#library(ComplexHeatmap) #also can use upsetplot package
-library(clusterProfiler,quietly = T)
-library(org.Hs.eg.db)
-library(dplyr)
-library(simplifyEnrichment,quietly = T)
+pack=c("ggplot2","UpSetR","clusterProfiler","export","org.Hs.eg.db","VennDiagram","dplyr")
+# BiocManager::install(pack)
+lapply(pack,library,character.only = T,verbose=F)
+
+# pack1=c("ComplexHeatmap","simplifyEnrichment")
+# lapply(pack1,library,character.only = T,verbose=F)
 ```
 
 #1. Load data
+## Venn-Protein identification overlap
+```{r}
+mq.tab<-read.csv(paste0(tf,"/1_log2Int3_protein_MaxQuant.csv"))
+fp.tab<-read.csv(paste0(tf,"/1_log2Int3_protein_FragPipe.csv"))
+
+vennlist<-list(MQ=unique(mq.tab[,1]),
+               FP=unique(fp.tab[,1]))
+vennlist[[1]]<-lapply(vennlist[[1]], function(x) x[!is.na(x)])
+vennlist[[2]]<-lapply(vennlist[[2]], function(x) x[!is.na(x)])
+
+if(outputPPT=="T"){
+  venn.diagram(x=vennlist,
+             filename = (paste0(ff,"/venn_MQvsFP_matrix.png")), 
+             height = 800, width = 800,resolution =300, imagetype="png",
+             col="transparent",fill=c("#76B676","#E1A45F"),alpha = 0.50,
+             #set name
+        #      cat.cex = 0.6,
+        # cat.fontface = "bold",
+        # cat.default.pos = "outer",
+        # cat.fontfamily = "sans",
+        #rotation = 1
+        )
+}
+
+# "#86BcB6""#A9D9A9""#F0C48B"
+```
+
+## DE genelist
 ```{r}
 #combine all de gene lists
 delist<-data.frame()
@@ -176,6 +204,7 @@ if(outputPPT=="T"){
 }
 ```
 
+
 ```{r}
 x<-intersect(vennlist[[1]],vennlist[[2]])
 sharedsig<-intersect(x,vennlist[[3]])
@@ -210,12 +239,13 @@ group2<-as.factor(c(rep("MQ",7),rep("FP",7)))
 ```{r}
 library("PerformanceAnalytics")
 chart.Correlation(intensity, histogram=TRUE, pch=19)
-chart.Correlation(intensityde, histogram=TRUE, pch=19)
+if(outputPPT=="T"){graph2pdf(file=paste0(ff,"/1.1_corplot_MQvsFP.pdf"),width=6.8,height=6)}
+#chart.Correlation(intensityde, histogram=TRUE, pch=19)
 ```
 
 ## log fold change
 ```{r}
-fc1 <- read.csv(paste0(tf,"/2_DEgenelist_all3_protein_MaxQuant.csv"))
+fc1 <- read.csv(paste0(tf,"/2_DEgenelist_all3_proteinMQ_weight.csv"))[,-1]
 fc2<- read.csv(paste0(tf,"/2_DEgenelist_all3_protein_FragPipe.csv"))
 logfc <- merge(fc1,fc2,by=1)
 logfc1<-data.frame(uniprot=logfc[,1],fc1=logfc$logFC.x,fc2=logfc$logFC.y)
@@ -223,12 +253,18 @@ cor.test(logfc1[,2],logfc1[,3]) #logfc
 cor.test(logfc$P.Value.x,logfc$P.Value.y) #P
 cor.test(logfc$t.x,logfc$t.y) #t
 logfc2<-reshape2::melt(logfc1)
+```
 
+
+```{r}
 ggplot(logfc2, aes(x=value, fill=variable)) +
   geom_histogram( position="identity",alpha=0.6)+
+  scale_fill_manual(values= c("fc2" ="#E1A45F",
+                               "fc1" = "#76B676"))+
+  labs(x="Log2FC values",y="Count",fill="Software")+
   #scale_fill_brewer(palette="Accent") + 
   theme_classic()+theme(legend.position="top")
-
+if(outputPPT=="T"){graph2ppt(width=4,height=3,file=paste0(ff,"/1.1_logFC_MQvsFP.pptx"))}
 ```
 
 
@@ -247,7 +283,7 @@ if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/1.1_Upset_MQvsFP.pptx"),width=6,he
 
 #5. Pathway Enrichment
 ## GO analysis
-```{r Pathway-enrichment}
+```{r}
 go_all<-data.frame()
 for(i in project){
   g<-read.csv(paste0(tf,"/3_GO",i,".csv"))
@@ -272,7 +308,7 @@ go_all$Term<-factor(go_all$Term,levels=unique(go_all$Term))
 ```
 
 
-```{r Pathway-enrichment}
+```{r}
 ggplot(go_all,aes(x=Group,y=Term))+
   geom_point(aes(col=P, size=Gene_ratio,shape=direction))+
   scale_color_gradient(low="#F28E2B",high = "#BAB0AC")+
@@ -316,7 +352,7 @@ kegg_all$Pathway<-factor(kegg_all$Pathway,levels=unique(kegg_all$Pathway))
 ```
 
 
-```{r Pathway-enrichment-KEGG}
+```{r Pathway-enrichment-KEGG2}
 ggplot(kegg_all,aes(x=Group,y=Pathway))+
   geom_point(aes(col=P, size=Gene_ratio,shape=direction))+
   scale_color_gradient(low="#F28E2B",high = "#BAB0AC")+

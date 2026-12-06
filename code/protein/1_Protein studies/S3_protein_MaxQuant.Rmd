@@ -14,36 +14,34 @@ knitr::opts_chunk$set(cache = TRUE, warnings=FALSE, echo=FALSE)
 ```
 
 ```{r}
-ff<-"W:/2022Meta/Figure/protein"#figures
-tf<-"W:/2022Meta/Table/protein"#tables
-wd<-"W:/2022Meta/Data/protein/3"
-# ff<-"/home/users/allstaff/zhang.yim/2022Meta/Figure/protein"
-# wd<-"/home/users/allstaff/zhang.yim/2022Meta/Data/protein/3"
-# tf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/protein"
-# wd<-"/Users/yumi/Downloads/protein/3"
-# tf<-paste0(wd,"/Table")
-# ff<-paste0(wd,"/Figure")
+Projectno<-3
+
+path="W:/2022Meta"
+# path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+
+wd<-paste0(path,"/Data/protein/",Projectno)
+ff<-paste0(path,"/Figure/protein")#figures
+tf<-paste0(path,"/Table/protein")#tables
+
+dir.create(wd,showWarnings = F)
 dir.create(ff,showWarnings = F)
 dir.create(tf,showWarnings = F)
+
 omics="protein"
 software="MaxQuant"
-Projectno<-3
-output<-"T"  #T or F
+output<-"F"  #T or F
 
-library(limma)
-#library(ComplexHeatmap)
-#library(MSstatsTMT)
-#library(preprocessCore)
-library(org.Hs.eg.db)
-library(clusterProfiler)
-library(ggplot2)
-library(palettetown)
-library(export)
-#"C:/Program Files/R/R-3.4.3/library"
+pack=c("ggplot2","limma","clusterProfiler","export","org.Hs.eg.db","palettetown")
+# BiocManager::install(pack)
+lapply(pack,library,character.only = T,verbose=F)
+
+# pack1=c("ComplexHeatmap","MSstatsTMT","preprocessCore")
+# lapply(pack1,library,character.only = T,verbose=F)
 ```
 
 
-# i limma
+# i limma pipeline
 # 1. Load data
 ```{r}
 #https://www.bioconductor.org/packages/devel/bioc/vignettes/proDA/inst/doc/data-import.html#dep

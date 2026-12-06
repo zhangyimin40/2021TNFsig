@@ -7,21 +7,19 @@ output:
 
 ```{r}
 Projectno<-5
-ff<-"W:/2022Meta/Figure/protein"#figures
-tf<-"W:/2022Meta/Table/protein"#tables
-wd<-paste0("W:/2022Meta/Data/protein/",Projectno)
-#fd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/Figure/protein"
-#wd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/Data/RNA"
-#tf<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/Table/RNA"
- # wd<-paste0(/Users/yumi/Downloads/protein/",Projectno)
- # tf<-paste0(wd,"/Table")
- # ff<-paste0(wd,"/Figure")
+path="W:/2022Meta"
+#path="/home/users/allstaff/zhang.yim/2022Meta"
+
+wd<-paste0(path,"/Data/protein/",Projectno)
+ff<-paste0(path,"/Figure/protein")#figures
+tf<-paste0(path,"/Table/protein")#tables
+
 dir.create(ff,showWarnings = F)
 dir.create(tf,showWarnings = F)
 
 omics="protein"
 software=""
-output<-"T"  #T or F
+output<-"F"  #T or F
 
 library(limma)
 library(palettetown)
@@ -131,7 +129,7 @@ data2<-abs(E_filtered$E)
 #plot library size
 lib.size<-apply(data2,2,function(x) sum(x,na.rm=T))
 barplot(lib.size,las=2, cex.names = 0.7,
- ylab="Library Size", names = colnames(data),
+ ylab="Sum of abundance", names = colnames(data),
  col=as.character(group.col),
  args.legend = list(x = "topright",cex = 0.7, bty = "n"))
 if(output=="T"){graph2ppt(width=3,height=3,file=paste0(ff,"/1_libsize",Projectno,".pptx"))}
@@ -208,7 +206,7 @@ if(output=="T"){graph2pdf(width=4,height=3.5,file=paste0(ff,"/1_heat",Projectno,
 
 # 4. DE
 ## t test
-```{r}
+```{r,eval=F}
 p<-c()
 for(i in 1:nrow(E_norm)){
   x<-t.test(E_norm$E[i,],mu=0)
@@ -274,7 +272,7 @@ for(i in 1){
   DE_res<-append(DE_res,list(topTable(fit_cont, coef = colnames(fit_cont$coefficients)[i], n=Inf)))
   DE_genelist<-rbind(DE_genelist,DE_res[[i]])
 }
-if(output=="T"){write.csv(DE_genelist,paste0(tf,"/2_DEgenelist_all",Projectno,".csv"))}
+if(output=="T"){write.csv(DE_genelist,paste0(tf,"/1_DEgenelist_all",Projectno,".csv"))}
 ```
 
 # 5. Pathway
@@ -315,7 +313,7 @@ ggplot(gotab,aes(y=logP,x=Term,fill=direction))+
   theme_classic()
 ```
 
-
+### KEGG
 ```{r,eval=T}
 kegg_all<-data.frame()
 kegg_all<-kegga(fit_cont,species = "Hs",geneid=fit_cont$genes$EntrezID)
@@ -347,7 +345,7 @@ ggplot(gotab,aes(y=logP,x=Pathway,fill=direction))+
                                "Down" = "darkolivegreen3","Both"="skyblue"))+
   coord_flip()+
   theme_classic()
-if(output=="T"){graph2ppt(width=7,height=4,file=paste0(ff,"/1_KEGG",Projectno,".pptx"))}
+if(output=="T"){graph2ppt(width=5.5,height=4,file=paste0(ff,"/1_KEGG",Projectno,".pptx"))}
 ```
 
 ## t test

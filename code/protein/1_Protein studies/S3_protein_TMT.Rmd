@@ -4,21 +4,23 @@ output: html_notebook
 ---
 
 ```{r}
-ff<-"W:/2022Meta/Figure/protein"#figures
-tf<-"W:/2022Meta/Table/protein"#tables
-wd<-"W:/2022Meta/Data/protein"
-#fd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/RNA"
-#wd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/RNA"
-# wd<-"/Users/yumi/Downloads/RNA"
-# tf<-paste0(wd,"/Table")
-# ff<-paste0(wd,"/Figure")
+path="W:/2022Meta"
+# path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+
+projectno<-3
+wd<-paste0(path,"/Data/protein/",projectno)
+ff<-paste0(path,"/Figure/protein")#figures
+tf<-paste0(path,"/Table/protein")#tables
+
+dir.create(wd,showWarnings = F)
 dir.create(ff,showWarnings = F)
 dir.create(tf,showWarnings = F)
-projectno<-3
 output<-"F"  #T or F
 
-library(limma)
-
+pack=c("ggplot2","limma","clusterProfiler","export")
+# BiocManager::install(pack)
+lapply(pack,library,character.only = T,verbose=F)
 ```
 
 

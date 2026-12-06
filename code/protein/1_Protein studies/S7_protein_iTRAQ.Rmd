@@ -19,7 +19,7 @@ wd<-paste0("W:/2022Meta/Data/protein/",Projectno)
 dir.create(ff,showWarnings = F)
 dir.create(tf,showWarnings = F)
 
-output<-"T"  #T or F
+output<-"F"  #T or F
 
 library(limma)
 library(palettetown)
@@ -206,6 +206,7 @@ if(output=="T"){graph2pdf(width=4,height=3.5,file=paste0(ff,"/1_heat",Projectno,
 
 
 # 4. DE
+## limma
 ```{r}
 #E_norm<-E_norm[complete.cases(E_norm$E),]
 design<-model.matrix(~0+time)
@@ -256,7 +257,7 @@ for(i in 1:(length(time_point)-1)){
   DE_genelist<-rbind(DE_genelist,DE_res[[i]])
 }
 names(DE_res)<-colnames(contrast)
-if(output=="T"){write.csv(DE_genelist,paste0(tf,"/2_DEgenelist_all",Projectno,".csv"))}
+if(output=="T"){write.csv(DE_genelist,paste0(tf,"/1_DEgenelist_all",Projectno,".csv"))}
 ```
 
 ## rp
@@ -311,6 +312,7 @@ ggplot(gotab,aes(y=logP,x=Term,fill=direction))+
   theme_classic()
 ```
 
+## KEGG
 ```{r,eval=T}
 kegg_all<-data.frame()
 for(i in 1:(length(time_point)-1)){
@@ -337,8 +339,11 @@ kegg_all$P<-apply(kegg_all[,which(names(kegg_all)%in%c("P.Up","P.Down"))],1,min)
 kegg_all<-arrange(kegg_all,P)
 kegg_all$Pathway<-factor(kegg_all$Pathway,levels=unique(kegg_all$Pathway))
 gotab<-kegg_all[unique(order(kegg_all$P.Up)[1:20],order(kegg_all$P.Down)[1:20]),]
+gotab<-rbind(gotab,kegg_all[grep("TNF",kegg_all$Pathway),])
+
 gotab$P<-rowMin(as.matrix(gotab[,5:6]))
 gotab$logP<- -log10(gotab$P)
+
 ggplot(gotab,aes(y=logP,x=Pathway,fill=direction))+
   geom_bar(stat="identity")+
   ylab("-logP")+
@@ -346,4 +351,11 @@ ggplot(gotab,aes(y=logP,x=Pathway,fill=direction))+
                                "Down" = "darkolivegreen3"))+
   coord_flip()+
   theme_classic()
+
+if(output=="T"){graph2ppt(width=5.5,height=4,file=paste0(ff,"/1_KEGG",Projectno,".pptx"))}
 ```
+
+```{r}
+kegg_all$Pathway[which(kegg_all$direction=="Up")]
+```
+
