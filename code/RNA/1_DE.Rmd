@@ -1,11 +1,14 @@
 ---
-title: "DE analysis for meta RNA project"
+title: "1.1 DE analysis for RNA-seq data TNF vs control, limma pipeline"
 output:
   html_document:
     df_print: paged
 editor_options:
   chunk_output_type: inline
 ---
+
+Eleven TNF-treatment studies on human cell lines stimulated by TNF α were identified from the GEO Database, where raw data of a total of 76 samples were downloaded for meta-analysis and identification of TNF signatures.
+All sequencing data were analysed with a voom-limma with treat  pipeline. Batch effects were found and corrected in study 1, 5 and 10.
 
 # 1.Data generation
 ## 1.1 Sequence quality control
@@ -65,7 +68,6 @@ names(fc)[7:ncol(fc)]<-samples$sra
 ## 1.4 Gene annotation
 ```{r gene-anno-table}
 load(file=paste0(wd,"/fcanno.RData"))
-#make a DGElist and calculate RPKM
 raw_count <- DGEList(counts=fc[,7:ncol(fc)], genes=fcanno[match(fc$GeneID,fcanno$GeneID),],group=samples$group,samples = samples[,-5])
 colnames(raw_count)<-samples$sample
 RPKM<-rpkm(raw_count)

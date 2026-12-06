@@ -1,18 +1,22 @@
 ---
 title: "R Notebook"
-output: html_notebook
+output:
+  html_document:
+    df_print: paged
 ---
 
+Generate DE signature based on frequency in studies.
 
+# library
 ```{r}
-ff<-"W:/2022Meta/Figure/RNA"#figures
-tf<-"W:/2022Meta/Table/RNA"#tables
-wd<-"W:/2022Meta/Data/RNA"
-#fd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/RNA"
-#wd<-"/stornext/Bioinf/data/lab_davis/zhang.y/2022Meta/RNA"
-# wd<-"/Users/yumi/Downloads/RNA"
-# tf<-paste0(wd,"/Table")
-# ff<-paste0(wd,"/Figure")
+path="W:/2022Meta"
+path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+
+wd<-paste0(path,"/Data/RNA")
+ff<-paste0(path,"/Figure/RNA")#figures
+tf<-paste0(path,"/Table/RNA")#tables
+
 project1<-c(2,4,5,6,7,8,10,11) #projects with only 1 time point
 project2<-c(1,3,9) #those with 2 time points
 project<-c(project1,project2)
@@ -21,6 +25,7 @@ long<-paste("Project",c(8,"9-t1","3-t2",10,11,"9-t2"),sep="")
 outputPPT<-"F"  #T or F
 
 library(ggplot2)
+library(limma)
 library(export,quietly = T)
 library(UpSetR)       
 library(VennDiagram)
@@ -30,7 +35,7 @@ library(org.Hs.eg.db)
 library(dplyr)
 library(msigdbr)
 library("poolr")
-library(simplifyEnrichment,quietly = T)
+#library(simplifyEnrichment,quietly = T)
 ```
 
 #1. Load data
@@ -169,33 +174,217 @@ for(i in 1:ncol(detab)){
 # pheatmap::pheatmap(detab,show_rownames = F,cluster_cols = F)
 ```
 
+## TNF and other gene expression
+```{r}
+#outputPPT="T"
+gene_target=c("TNF","IFNAR1","IFNAR2","JAK1","JAK2","TYK2","STAT1") # check JAK-stat pathway to see if ifn is activated
+gene_ifn1<-c("ISG15", "MX1", "OAS1", "OAS2", "OAS3", "STAT1", "IRF7","IFIT1", "IFIH1")
+gene_ifn2<- c("CXCL9", "CXCL10","CXCL11", "GBP1", "HLA-DR", "IRF1")
+gene_all<-c(gene_target,gene_ifn1,gene_ifn2)
+#gene_all<-c(sig1,sig2)
+
+samples <- read.csv(paste0(wd,"/Sample_info.csv"))
+samples<-samples[-c(grep("_2",samples$sample)),]
+samples$sample<-gsub("_1","",samples$sample)
+samples$project<-as.factor(samples$project)
+
+logCPM<-read.csv(paste0(tf,"/logCPMall.csv"))[,-1]
+colnames(logCPM)<-gsub("X","",colnames(logCPM))
+```
+
+
+```{r}
+ttab<-as.data.frame(matrix(nrow=length(gene_all),ncol=4))
+rownames(ttab)<-make.names(gene_all,unique=T)
+colnames(ttab)<-c("Tumor_CvsNormal_C","Tumor_tnfvsNormal_tnf","Normal_CvsNormal_tnf","Tumor_CvsTumor_tnf")
+
+for(j in 1:length(gene_all)){
+  i<-gene_all[j]
+  if(length(which(logCPM$gene==i))<1){next}
+  print(i)
+  tnf.exp<-as.numeric(logCPM[which(logCPM$gene==i),])
+tnf.exp
+
+tnf_exp<-samples
+tnf_exp$exp<-NA
+tnf_exp$exp<-tnf.exp[match(tnf_exp$sample,colnames(logCPM))]
+tnf_expC<-tnf_exp[which(tnf_exp$group=="Control"),]
+
+#t test
+if(1){
+  a=tnf_expC$exp[which(tnf_expC$cell_type=="normal")]
+    b=tnf_expC$exp[which(tnf_expC$cell_type=="tumor")]
+  c=tnf_exp$exp[which(tnf_exp$cell_type=="normal"&tnf_exp$group=="Treated")]
+    d=tnf_exp$exp[which(tnf_exp$cell_type=="tumor"&tnf_exp$group=="Treated")]
+    a<-a[complete.cases(a)]
+    b<-b[complete.cases(b)]
+    c<-c[complete.cases(c)]
+    d<-d[complete.cases(d)]
+    if(length(a)*length(b)*length(c)*length(d)==0){next}
+    t<-t.test(a,b)$p.value
+    t1<-t.test(c,d)$p.value
+    t2<-t.test(a,c)$p.value
+    t3<-t.test(b,d)$p.value
+# print(paste0("P values between tumor and normal cell lines in control group in TNF exp = ",t))
+ttab[j,]<-c(t,t1,t2,t3)
+    }
+
+#make plots
+#only control groups
+g1<-ggplot(tnf_expC, aes(x=project, y=exp,fill=cell_type)) + 
+  geom_boxplot()+
+  scale_fill_manual(values=c("normal"="grey","tumor"="lightcoral","immortal"="skyblue"))+
+  labs(title=paste0("LogCPM of ",i," in control samples"),x="Study", y = paste0("logCPM of ",i))+
+  theme_classic()
+
+# all samples
+g2<-ggplot(tnf_exp, aes(x=project, y=exp,fill=group)) + 
+  geom_boxplot()+
+  scale_fill_manual(values=c("Control"="grey","Treated"="lightcoral"))+
+  #facet_wrap(~ cell_type)+
+  labs(title=paste0("LogCPM of ",i," in samples"),x="Study", y = paste0("logCPM of ",i))+
+  theme_bw()
+
+# all samples with cell types
+g3<-ggplot(tnf_exp, aes(x=project, y=exp,fill=group,group=group)) + 
+  geom_boxplot()+
+  scale_fill_manual(values=c("Control"="skyblue","Treated"="lightcoral"))+
+  facet_wrap(~ cell_type)+
+   #geom_jitter(width = 0.2, alpha = 0.6, color = "blue") + 
+  labs(title=paste0("Mean expression of ",i," in studies"),x="Study", y = paste0("logCPM of ",i))+
+  theme_bw()+
+  theme(panel.grid = element_blank())
+
+#print(g1)
+#print(g2)
+print(g3)
+
+if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/1_",i,"expression.pptx"),width=5,height=4)}
+}
+ttab$P.combine_TvsC<-NA
+ttab$P.combine_TvsC[complete.cases(ttab[,3:4])]<-apply(ttab[complete.cases(ttab[,3:4]),3:4],1,function(x){fisher(x)$p})
+if(outputPPT=="T"){write.csv(ttab,file=paste0(tf,"/1_ttest_TNFexp.csv"))}
+```
+
+## hypoxia score
+### lab-sig-union
+```{r}
+# user big signature
+library(singscore)
+hyposig_small<-read.table(paste0(wd,"/hypoxia/sig_KH/pan_intersection.txt"),header = TRUE, sep = "\t", fill = TRUE)
+hyposig<-read.table(paste0(wd,"/hypoxia/sig_KH/pan_union.txt"),header = TRUE, sep = "\t", fill = TRUE)
+hypoxia_genes <- c("HIF1A", "VEGF", "GLUT1", "LDHA", "PGK1", "EPO", "CXCR4", "BNIP3") # common ones , chatgpt
+library("msigdbr")
+gs<-msigdbr(species = "human", category = "H")
+hallmark_hypoxia <-unique(gs$gene_symbol[which(gs$gs_name=="HALLMARK_HYPOXIA")])
+
+sig1=hyposig$GeneSymbol[which(hyposig$direction=="up")]
+sig2=hyposig$GeneSymbol[which(hyposig$direction=="down")]
+
+tab<-as.matrix(logCPM[,-1])
+rownames(tab)<-logCPM$gene
+colnames(tab)<-names(logCPM)[-1]
+tab<-tab[complete.cases(tab),]
+
+rankData <- rankGenes(tab)
+scoredf <- simpleScore(rankData, upSet = sig1,downSet = sig2)
+scoredf
+plotRankDensity(rankData[,2,drop = FALSE], upSet = sig1, 
+                downSet = sig2, isInteractive = FALSE)
+# Sample annotations
+plotDispersion(scoredf,annot = samples$group,isInteractive = FALSE)
+
+hyposcore<-cbind(scoredf,samples)
+ggplot(hyposcore, aes(x=project, y=TotalScore,fill=group)) + 
+  geom_boxplot()+
+  scale_fill_manual(values=c("Control"="skyblue","Treated"="lightcoral"))+
+  #facet_wrap(~ cell_type)+
+   #geom_jitter(width = 0.2, alpha = 0.6, color = "blue") + 
+  labs(title=paste0("Hypoxia score (Union) in studies"),x="Study", y = paste0("Hypoxia score"))+
+  theme_bw()
+```
+
+### lab-sig-intersect
+```{r}
+# use smaller signature
+sig1=hyposig$GeneSymbol[which(hyposig_small$up.or.down=="up")]
+sig2=hyposig$GeneSymbol[which(hyposig_small$up.or.down=="down")]
+
+scoredf <- simpleScore(rankData, upSet = sig1,downSet = sig2)
+hyposcore<-cbind(scoredf,samples)
+ggplot(hyposcore, aes(x=project, y=TotalScore,fill=group)) + 
+  geom_boxplot()+
+  scale_fill_manual(values=c("Control"="skyblue","Treated"="lightcoral"))+
+  #facet_wrap(~ cell_type)+
+   #geom_jitter(width = 0.2, alpha = 0.6, color = "blue") + 
+  labs(title=paste0("Hypoxia score (Intersect) in studies"),x="Study", y = paste0("Hypoxia score"))+
+  theme_bw()
+```
+
+### common sig
+```{r}
+scoredf <- simpleScore(rankData, upSet =hypoxia_genes)
+hyposcore<-cbind(scoredf,samples)
+ggplot(hyposcore, aes(x=project, y=TotalScore,fill=group)) + 
+  geom_boxplot()+
+  scale_fill_manual(values=c("Control"="skyblue","Treated"="lightcoral"))+
+  #facet_wrap(~ cell_type)+
+   #geom_jitter(width = 0.2, alpha = 0.6, color = "blue") + 
+  labs(title=paste0("Hypoxia score (pan cell-type genes) in studies"),x="Study", y = paste0("Hypoxia score"))+
+  theme_bw()
+```
+### hallmark
+```{r}
+scoredf <- simpleScore(rankData, upSet =hallmark_hypoxia)
+hyposcore<-cbind(scoredf,samples)
+ggplot(hyposcore, aes(x=project, y=TotalScore,fill=group)) + 
+  geom_boxplot()+
+  scale_fill_manual(values=c("Control"="skyblue","Treated"="lightcoral"))+
+  #facet_wrap(~ cell_type)+
+   #geom_jitter(width = 0.2, alpha = 0.6, color = "blue") + 
+  labs(title=paste0("Hypoxia score (Hallmark) in studies"),x="Study", y = paste0("Hypoxia score"))+
+  theme_bw()
+```
 
 #2. Plot gene numbers over time and concentration
 ```{r}
 #plot de gene numbers
 de<-read.csv(paste0(wd,"/DEgene.csv"))[,-1]
+de$project1<-paste0("P",de$project)
 de$sig<-de$up+de$down
 de$project<-as.character(de$project)
+de$CellType<-"normal"
+ct<-c()
+for(i in 1:max(samples$project)){
+  ct<-c(ct,unique(samples$cell_type[which(samples$project==i)]))
+}
+for(i in 1:nrow(de)){
+  de$CellType[i]<-ct[as.numeric(de$project[i])]
+}
 ```
 
-
+## time
 ```{r}
 de2<-subset(de,project!=8)
 library(RColorBrewer)
 group <- as.factor(de2$project)
 group.col <- group
 levels(group.col) <- colorRampPalette(brewer.pal(8, "Set1"))(11)
+de2$time2<-log2(de2$time)
 
-p<-ggplot(data = de2, aes(x = time, y = sig, colour=project,label=sig)) +
+#logged time
+ggplot(data = de2, aes(x = time2, y = sig, colour=CellType,label=project1)) +
   geom_smooth(method = "loess", se=FALSE, 
-              color="black",
+              color="black",alpha=0.5,
               formula = y ~ x) +
-  geom_point(size=3,alpha=0.7)+
-  scale_colour_manual(values=levels(group.col) )+
+  geom_point(size=3,alpha=1)+
+  scale_colour_manual(values=c("immortal"="#d633ff","normal"="#4a90e2","tumor"="#e63946"))+
+  # scale_colour_manual(values=levels(group.col) [-8])+
   # geom_vline(xintercept = 8, linetype="dotted", 
   #               color = "black", size=1.5)+
-  geom_text(hjust=-0.2, nudge_x = 0.05)+
-  labs(x = "TNF treatment time(hour)",
+  #geom_text(hjust=-0.2, nudge_x = 0.05)+
+  geom_text(hjust=-0.3, nudge_x = 0)+
+  labs(x = "logged TNF treatment time(hour)",
        y="DEG numbers",
        colour="Study")+
   #scale_x_continuous(breaks=c(1,2,3,4,6,8,12,24))+
@@ -203,7 +392,23 @@ p<-ggplot(data = de2, aes(x = time, y = sig, colour=project,label=sig)) +
   theme(axis.text = element_text(size = 15),
         axis.title = element_text(size = 16))+
   theme(panel.grid = element_blank())
-p
+
+
+# without log
+ggplot(data = de2, aes(x = time, y = sig, colour=CellType,label=project1)) +
+  geom_smooth(method = "loess", se=FALSE, 
+              color="black",alpha=0.5,
+              formula = y ~ x) +
+  geom_point(size=3,alpha=1)+
+  scale_colour_manual(values=c("immortal"="#d633ff","normal"="#4a90e2","tumor"="#e63946"))+
+  geom_text(hjust=-0.3, nudge_x = 0)+
+  labs(x = "TNF treatment time(hour)",
+       y="DEG numbers",
+       colour="Cell type")+
+  theme_bw()+
+  theme(axis.text = element_text(size = 15),
+        axis.title = element_text(size = 16))+
+  theme(panel.grid = element_blank())
 if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/1_DEgeneNo0.pptx"),width=5.3,height=4)}
 ```
 
@@ -244,16 +449,17 @@ p
 if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/1_DEgeneNo.pptx"),width=5.3,height=4)}
 ```
 
+## concentration
 ```{r}
-p<-ggplot(data = subset(de,tnf_ng_ml<200), aes(x = tnf_ng_ml, y = sig, colour=project,label=sig)) +
-  geom_smooth(method = "loess", se=FALSE, 
+p<-ggplot(data = subset(de,tnf_ng_ml<200), aes(x = tnf_ng_ml, y = sig, colour=CellType,label=project1)) +
+  geom_point(size=3,alpha=1)+
+  geom_smooth(method = "loess", se=FALSE, alpha=0.5,
               color="black", formula = y ~ x) +
-  geom_point(size=3,alpha=0.9)+
-  scale_colour_manual(values=levels(group.col) )+
-  geom_text(hjust=-0.2, nudge_x = 0.05)+
+  scale_colour_manual(values=c("immortal"="#d633ff","normal"="#4a90e2","tumor"="#e63946"))+
+  geom_text(hjust=-0.2, nudge_x = 1.5)+
   labs(x = "TNF concentration (ng/mL)",
        y="DEG numbers",
-       colour="Study")+
+       colour="Cell type")+
   scale_x_continuous(breaks=c(10,20,30,50,100))+
   theme_bw()+
   theme(axis.text = element_text(size = 15),
@@ -666,7 +872,7 @@ save(DESigdown,file=paste0(tf,"/../../signature/DESigdown.RData"))
 
 
 
-### overlap with nfkb, apoptosis, hallmark
+### Venn. overlap with nfkb, apoptosis, hallmark
 ```{r}
 gl<-read.csv(paste0(wd,"/nfkb_apoptosis_gene.csv"))
 glnk<-gl[which(gl$Pathway=="Nf-Kb Signaling Pathway_Biocarta"),1]
@@ -674,6 +880,7 @@ glap<-gl[which(gl$Pathway!="Nf-Kb Signaling Pathway_Biocarta"),1]
 length(which(glnk%in%pr$DEG)) / length(glnk) #0.28
 length(which(glap%in%pr$DEG)) / length(glap) #0.18
 ```
+
 ```{r,eval=F}
 #overlap with hallmark
 load(paste0(wd,"/../../signature/3signature_1.RData"))
@@ -714,10 +921,86 @@ length(intersect(c(DESigdown[[1]]),sig1))#110
 ```
 
 
+```{r}
+#venn+3 sig
+vennlist<-list(DEsig14=unique(unlist(DESigup[[15]],DESigdown[[15]])),
+               PRsig=unique(unlist(c(pr2$PRup,pr2$PRdown))),
+               FIsig10=unique(pr2$Fisher10),
+               Hallmark=unique(unlist(pr2$Hallmarkup,pr2$Hallmarkdown)))
+
+for(i in 1:length(vennlist)){
+  vennlist[[i]]<-lapply(vennlist[[i]], function(x) x[!is.na(x)])
+}
+
+if(outputPPT=="T"){
+  venn.diagram(x=vennlist,
+             #main="TNF Signatures",
+             filename = (paste0(ff,"/venn_3sig_2.png")), 
+             height = 800, width = 800,resolution =300, imagetype="png",
+             col="black",
+             #fill=c("#ADD8E6", "#FFB6C1","#90EE90","#D8BFD8"),
+             alpha = 0.50,
+             cat.cex = 0.6,
+        cat.fontface = "bold",
+        cat.default.pos = "outer",
+        cat.fontfamily = "sans")
+}
+```
+
+
+### upset_all
+```{r,eval=F}
+load(paste0(path,"/signature/3signature_1.RData"))
+load(file=paste0(tf,"/../../signature/DESigup.RData"))
+load(file=paste0(tf,"/../../signature/DESigdown.RData"))
+r<-c(7:14)
+
+#Upset plot
+upset_list <- list()
+for(i in r){
+  upset_list[[i]]<-unique(c(unlist(DESigup[[i+1]]),unlist(DESigdown[[i+1]])))
+  if(length(which(upset_list[[i]]==""))>0){
+     upset_list[[i]]<-unlist(upset_list[[i]])[-which(upset_list[[i]]=="")]
+  }
+}
+names(upset_list)[r]<-paste0("DEsig",r)
+upset_list <- append(upset_list ,list(FIsig500=pr2$Fisher500,PRsig=unique(unlist(pr2$PRup,pr2$PRdown)),Hallmark=unique(unlist(pr2$Hallmarkup,pr2$Hallmarkdown)),FIsig10=pr2$Fisher10,Combinedsig=pr2$combine))
+```
+
+```{r,eval=F}
+#total number of genes in each desig.sum.length.
+r<-c(1:14)
+
+#Upset plot
+upset_list <- list()
+for(i in r){
+  upset_list[[i]]<-unique(c(unlist(DESigup[[i+1]]),unlist(DESigdown[[i+1]])))
+  if(length(which(upset_list[[i]]==""))>0){
+     upset_list[[i]]<-unlist(upset_list[[i]])[-which(upset_list[[i]]=="")]
+  }
+}
+names(upset_list)[r]<-paste0("DEsig",r)
+for(i in 1:length(upset_list)){
+  print(length(upset_list[[i]]))
+}                     
+```
+
+
+```{r,eval=F}
+upset(fromList(upset_list),
+      nsets=100,
+      nintersects=40,
+      order.by="freq",
+      keep.order=F,
+      mb.ratio=c(0.6,0.4))
+if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/2_Upsetplot_allsig.pptx"),width=6,height=5)}
+```
+
+
 
 #5. Pathway Enrichment
 ## GO analysis
-```{r Pathway-enrichment}
+```{r GO Pathway-enrichment}
 go_all<-data.frame()
 for(i in project){
   g<-read.csv(paste0(tf,"/3_GO",i,".csv"))
@@ -786,7 +1069,7 @@ kegg_all$Pathway<-factor(kegg_all$Pathway,levels=unique(kegg_all$Pathway))
 ```
 
 
-```{r Pathway-enrichment-KEGG}
+```{r Pathway-enrichment-KEGGplot}
 ggplot(kegg_all,aes(x=Group,y=Pathway))+
   geom_point(aes(col=P, size=Gene_ratio,shape=direction))+
   scale_color_gradient(low="#F28E2B",high = "#BAB0AC")+
@@ -807,8 +1090,9 @@ if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/2.5_KEGG_DE.pptx"),width=8,height=
 ## msigdb
 ```{r,eval=F}
 #https://cran.r-project.org/web/packages/msigdbr/vignettes/msigdbr-intro.html
-load(paste0(wd,"/../../signature/3signature_1.Rdata"))
+load(paste0(path,"/signature/3signature_1.RData"))
 a<-c("H","C2","C4","C5","C6","C7","C8")
+a<-c("H")
 gs<-list()
 gl<-c(unlist(pr2$DEup),unlist(pr2$DEdown))
 for(i in 1:length(a)){
@@ -935,7 +1219,7 @@ for(i in 1:nrow(mstab)){
 if(outputPPT=="T"){write.csv(mstab,file=paste0(tf,"/3_msigdb_sig_freq.csv"))}
 ```
 
-```{r}
+```{r,eval=F}
 a<-subset(mstab,Keyword!="Others")
 ```
 
@@ -973,8 +1257,8 @@ msig_all1<-subset(msig_all1,PValue<0.05)
 
 ```{r,eval=F}
 A<-c("h","c1" ,"c2", "c3", "c4", "c5", "c6", "c7" ,"c8"  )
-#outputPPT="F"
-m=3
+#outputPPT="T"
+m=10
 for(j in 1:length(A)){
   msig_all<-data.frame()
 for(i in project){
@@ -984,7 +1268,12 @@ for(i in project){
   a<-order(g1$PValue)[1:m] %>% na.omit
   b<-order(g2$PValue)[1:m] %>% na.omit
   g<-rbind(g1[a,],g2[b,])
-  d<-g$GenesetName[duplicated(g$GenesetName)]
+  if(length(unique(g$Comparison))==1){
+    d<-intersect(g1$GenesetName,g2$GenesetName)
+  }else{
+    d<-c(intersect(g1$GenesetName[which(g1$Comparison=="t1vst0")],g2$GenesetName[which(g1$Comparison=="t1vst0")]),
+         intersect(g1$GenesetName[which(g1$Comparison=="t2vst0")],g2$GenesetName[which(g1$Comparison=="t2vst0")]))
+  }
   g$Direction[g$GenesetName%in%d]<-"Both"
   msig_all<-rbind(msig_all,g)
 }
@@ -994,7 +1283,8 @@ msig_all$P<-msig_all$PValue
 msig_all$Group<-paste0("S",msig_all$project,msig_all$Comparison)
 msig_all$Group<-gsub("vst0","",msig_all$Group)
 msig_all$Group<-gsub("t1","",msig_all$Group)
-msig_all$Group<-factor(msig_all$Group,levels=c("S1","S2","S3","S4","S5","S6","S1t2","S7","S8","S9","S3t2","S10","S11","S9t2"))
+msig_all$Group<-gsub("S","P",msig_all$Group)
+msig_all$Group<-factor(msig_all$Group,levels=c("P1","P2","P3","P4","P5","P6","P1t2","P7","P8","P9","P3t2","P10","P11","P9t2"))
 msig_all<-arrange(msig_all,P)
 msig_all$GenesetName<-gsub("HALLMARK_","",msig_all$GenesetName)
 msig_all$Pathway<-factor(msig_all$GenesetName,levels=unique(msig_all$GenesetName))
@@ -1147,9 +1437,10 @@ PerformanceAnalytics::chart.Correlation(ttab, histogram=TRUE, pch=19,na.action =
 ```
 
 
-```{r}
+```{r,eval=F}
 #clustering
 #https://adairama.wordpress.com/2022/09/10/beware-of-using-the-scale-parameter-in-pheatmap-or-scaled-data-in-complexheatmap/
+library(ClassDiscovery)
 
 hc.features <- df %>% t() %>%  
   distanceMatrix(metric="pearson") %>%
@@ -1165,6 +1456,320 @@ pheatmap::pheatmap(ttab,kmeans_k=3,
                    color=colorRampPalette(c("steelblue", "white", "lightcoral"))(50))
 
 pheatmap::pheatmap(ttab[complete.cases(ttab),])
+
+```
+
+
+# 7. ifn pathway
+```{r}
+library(dplyr)
+
+# =========================================================
+# 1. Define TNF and IFN gene sets
+# =========================================================
+
+tnf_sets <- msigdbr_t2g %>%
+  filter(grepl("TNF", gs_name, ignore.case = TRUE))
+
+ifn_sets <- msigdbr_t2g %>%
+  filter(grepl("IFN|INTERFERON", gs_name, ignore.case = TRUE))
+
+
+# =========================================================
+# 2. Extract gene lists
+# =========================================================
+
+tnf_genes <- unique(tnf_sets$gene_symbol)
+ifn_genes <- unique(ifn_sets$gene_symbol)
+
+
+# =========================================================
+# 3. Overlap + specific genes
+# =========================================================
+
+common_genes <- intersect(tnf_genes, ifn_genes)
+
+tnf_specific <- setdiff(tnf_genes, ifn_genes)
+
+ifn_specific <- setdiff(ifn_genes, tnf_genes)
+
+
+# =========================================================
+# 4. Summary statistics
+# =========================================================
+
+cat("TNF genes:", length(tnf_genes), "\n")
+cat("IFN genes:", length(ifn_genes), "\n")
+cat("Shared genes:", length(common_genes), "\n")
+cat("TNF-specific genes:", length(tnf_specific), "\n")
+cat("IFN-specific genes:", length(ifn_specific), "\n")
+
+
+# =========================================================
+# 5. Convert to data frames (for export / plotting)
+# =========================================================
+
+tnf_df <- data.frame(gene = tnf_genes)
+ifn_df <- data.frame(gene = ifn_genes)
+
+common_df <- data.frame(gene = common_genes)
+
+tnf_specific_df <- data.frame(gene = tnf_specific)
+ifn_specific_df <- data.frame(gene = ifn_specific)
+
+
+# =========================================================
+# 6. Optional: combine for annotation table
+# =========================================================
+
+all_genes <- data.frame(
+  gene = unique(c(tnf_genes, ifn_genes))
+)
+
+all_genes$class <- ifelse(
+  all_genes$gene %in% common_genes, "Shared",
+  ifelse(all_genes$gene %in% tnf_genes, "TNF_specific",
+         "IFN_specific")
+)
+
+table(all_genes$class)
+```
+
+
+
+```{r}
+library(dplyr)
+library(ggplot2)
+
+# =========================================================
+# 1. Prepare gene sets
+# =========================================================
+
+tnf_set <- unique(tnf_genes)
+ifn_set <- unique(ifn_genes)
+
+shared_set <- intersect(tnf_set, ifn_set)
+
+
+# =========================================================
+# 2. Prepare DEfreq table
+# =========================================================
+
+df <- DEfreq %>%
+  mutate(
+    gene = gene,
+    Freq = as.numeric(Freq)
+  )
+
+
+# =========================================================
+# 3. Annotate gene category
+# =========================================================
+
+df$pathway <- "Other"
+
+df$pathway[df$gene %in% tnf_set] <- "TNF"
+df$pathway[df$gene %in% ifn_set] <- "IFN"
+df$pathway[df$gene %in% shared_set] <- "Shared"
+
+
+# =========================================================
+# 4. Summary statistics
+# =========================================================
+
+# total genes per group
+gene_count <- df %>%
+  group_by(pathway) %>%
+  summarise(total_genes = n())
+
+# genes with any significant change
+sig_gene_count <- df %>%
+  filter(Freq > 0) %>%
+  group_by(pathway) %>%
+  summarise(sig_genes = n())
+
+# average frequency across 14 datasets
+mean_freq <- df %>%
+  group_by(pathway) %>%
+  summarise(mean_freq = mean(Freq))
+
+
+# merge all summaries
+summary_df <- gene_count %>%
+  left_join(sig_gene_count, by = "pathway") %>%
+  left_join(mean_freq, by = "pathway")
+
+
+print(summary_df)
+
+
+# =========================================================
+# 5. Plot 1: number of significant genes
+# =========================================================
+
+p1 <- ggplot(summary_df, aes(x = pathway, y = sig_genes, fill = pathway)) +
+  geom_bar(stat = "identity") +
+  theme_classic() +
+  ylab("Number of genes with significant changes") +
+  xlab("") +
+  theme(legend.position = "none")
+
+print(p1)
+```
+
+
+```{r}
+# =========================================================
+# 6. Plot 2: average dataset frequency
+# =========================================================
+
+summary_df$pathway <- factor(summary_df$pathway,
+                             levels = c("Shared", "TNF", "IFN"))
+
+# plot
+p2 <- ggplot(summary_df,
+             aes(x = pathway,
+                 y = mean_freq,
+                 fill = pathway)) +
+  geom_bar(stat = "identity") +
+  theme_classic() +
+  ylab("Mean number of datasets with significant change") +
+  xlab("") +
+  scale_fill_manual(values = c(
+    "Shared" = "firebrick4",   # 深红
+    "TNF" = "lightsalmon",     # 浅番茄红
+    "IFN" = "grey70"           # 灰色
+  )) +
+  theme(legend.position = "none")
+
+print(p2)
+
+#if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/7_IFNg_TNF_DEsum.pptx"),width=5,height=4)}
+```
+
+
+```{r}
+# =========================================================
+# 7. Plot 3: gene-level frequency distribution
+# =========================================================
+
+plot_df <- df %>%
+  filter(pathway != "Other")
+
+p3 <- ggplot(plot_df,
+             aes(x = reorder(gene, Freq),
+                 y = Freq,
+                 fill = pathway)) +
+  geom_bar(stat = "identity") +
+  coord_flip() +
+  theme_classic() +
+  xlab("Genes") +
+  ylab("Number of datasets with significant change")
+
+print(p3)
+
+
+# =========================================================
+# 8. Optional: export results
+# =========================================================
+
+#write.csv(summary_df, "TNF_IFN_summary.csv", row.names = FALSE)
+#write.csv(plot_df, "TNF_IFN_gene_level.csv", row.names = FALSE)
+
+```
+
+
+## plot
+```{r}
+
+library(dplyr)
+library(ggplot2)
+library(tidyr)
+
+# =========================================================
+# 1. Define gene sets
+# =========================================================
+
+ifn_genes <- c(
+  "ISG15","MX1","OAS1","OAS2","OAS3",
+  "STAT1","IRF7","IFIT1","IFIH1",
+  "CXCL9","CXCL10","CXCL11",
+  "GBP1","HLA-DR","IRF1"
+)
+
+shared_genes <- shared_set
+
+
+# =========================================================
+# 2. Build full gene panel (IMPORTANT STEP)
+# =========================================================
+
+all_genes <- unique(c(ifn_genes, shared_genes))
+
+plot_df <- data.frame(gene = all_genes)
+
+
+# =========================================================
+# 3. Join DEfreq (keep missing as 0)
+# =========================================================
+
+plot_df <- plot_df %>%
+  left_join(DEfreq %>% dplyr::select(gene, Freq),
+            by = "gene") %>%
+  mutate(
+    Freq = ifelse(is.na(Freq), 0, Freq)
+  )
+
+
+# =========================================================
+# 4. Assign groups
+# =========================================================
+
+plot_df$group <- ifelse(plot_df$gene %in% ifn_genes,
+                        "IFN_signature",
+                        "Shared_signature")
+
+
+# =========================================================
+# 5. Order
+# =========================================================
+
+plot_df$group <- factor(plot_df$group,
+                        levels = c("Shared_signature", "IFN_signature"))
+
+plot_df <- plot_df %>%
+  arrange(group, Freq)
+
+plot_df$gene <- factor(plot_df$gene,
+                       levels = unique(plot_df$gene))
+
+
+# =========================================================
+# 6. Plot
+# =========================================================
+
+p_ifn <- ggplot(plot_df,
+                aes(x = gene,
+                    y = Freq,
+                    fill = group)) +
+  geom_bar(stat = "identity") +
+  coord_flip() +
+  theme_classic() +
+  xlab("Genes") +
+  ylab("Number of datasets with significant change") +
+  scale_fill_manual(values = c(
+    "IFN_signature" = "steelblue3",
+    "Shared_signature" = "firebrick4"
+  )) +
+  theme(legend.position = "none")
+
+print(p_ifn)
+
+
+# =========================================================
+# 7. Save
+# =========================================================
+
 
 ```
 

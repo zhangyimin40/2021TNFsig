@@ -1,15 +1,22 @@
 ---
 title: "PR method"
-output: html_notebook
+output:
+  html_document:
+    df_print: paged
 ---
+
+Generate PR signature using meta-analysis method - product of rank.
 
 #1 Load data
 ```{r}
-ff<-"W:/2022Meta/Figure/RNA"#figures
-tf<-"W:/2022Meta/Table/RNA"#tables
-wd<-"W:/2022Meta/Data/RNA"
-#tf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/RNA"#tables
-#wd<-"/home/users/allstaff/zhang.yim/2022Meta/Data/RNA/"
+path="W:/2022Meta"
+#path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+
+wd<-paste0(path,"/Data/RNA")
+ff<-paste0(path,"/Figure/RNA")#figures
+tf<-paste0(path,"/Table/RNA")#tables
+
 outputPPT<-"F"  #T or F
 project1<-c(2,4,5,6,7,8,10,11) #projects with only 1 time point
 project2<-c(1,3,9) #those with 2 time points
@@ -26,9 +33,9 @@ library(org.Hs.eg.db,quietly = T)
 library(dplyr,quietly = T)
 library(gplots,quietly = T)
 #library(vissE,quietly = T)
-library(simplifyEnrichment,quietly = T)
+#library(simplifyEnrichment,quietly = T)
 library(UpSetR)
-library(maditr)
+#library(maditr)
 ```
 
 ## combine gene lists
@@ -198,7 +205,7 @@ pr_down_short<-pr.product(table_short,"F")
 pr_up_long<-pr.product(table_long,"T")
 pr_down_long<-pr.product(table_long,"F")
 ```
-
+### permutation
 ```{r}
 pr.permutation<-function(prlist,pr,N=100,fdr=0.05){
    #permutation
@@ -222,7 +229,7 @@ pr.permutation<-function(prlist,pr,N=100,fdr=0.05){
   exp.rank$p.adjust<-p.adjust(exp.rank$p)
   rownames(exp.rank)<-rownames(prlist)
   print(paste0("FDR<",fdr," Significant gene number is ",length(which(exp.rank$pfp<fdr))))
-  return(output)
+  return(exp.rank)
 }
 ```
 
@@ -247,9 +254,40 @@ if(outputPPT=="T"){save(pr_up,pr_down,pr_up_short,pr_up_long,pr_down_short,pr_do
 ```
 
 ## genelist
-```{r,eval=F}
+```{r,eval=T}
 load(file=paste0(tf,"/pr_res.RData"))
 ```
+
+```{r,eval=F}
+if(outputPPT=="T"){
+  load(paste0(wd,"/fcanno.RData"))
+  pr_up$gene<-fcanno$gene_name[match(rownames(pr_up),fcanno$GeneID)]
+  pr_down$gene<-fcanno$gene_name[match(rownames(pr_down),fcanno$GeneID)]
+  
+  write.csv(pr_up,file=paste0(tf,"/3_PRup.csv"))
+  write.csv(pr_down,file=paste0(tf,"/3_PRdown.csv"))
+}
+```
+
+### write signature
+```{r,eval=F}
+load(file=paste0(tf,"/pr_res.RData"))
+load(paste0(wd,"/../../signature/3signature_1.RData"))
+load(paste0(wd,"/fcanno.RData"))
+
+  pr_up$gene<-fcanno$gene_name[match(rownames(pr_up),fcanno$GeneID)]
+  pr_down$gene<-fcanno$gene_name[match(rownames(pr_down),fcanno$GeneID)]
+
+sum(pr_up$pfp<0.05)+sum(pr_down$pfp<0.05)
+sum(pr_up$pfp<0.01)+sum(pr_down$pfp<0.01)
+sum(pr_up$pfp<0.005)+sum(pr_down$pfp<0.005)
+sum(pr_up$pfp<0.001)+sum(pr_down$pfp<0.001)
+
+pr2$PRup<-pr_up$gene[which(pr_up$pfp<0.01)]
+pr2$PRdown<-pr_down$gene[which(pr_down$pfp<0.01)]
+#save(pr2,file=paste0(wd,"/../../signature/3signature_1.1.RData"))
+```
+
 
 ```{r}
 plot(density(log10(pr_up$pr)))
@@ -258,12 +296,12 @@ plot(density(log10(pr_up$pr)))
 
 ```{r}
 t=0.01
-pr_genelist<-list(up=rownames(pr_up)[which(pr_up$fdr<t)],
-                  down=rownames(pr_down)[which(pr_down$fdr<t)],
-                  upearly=rownames(pr_up_short)[which(pr_up_short$fdr<t)],
-                  uplate=rownames(pr_up_long)[which(pr_up_long$fdr<t)],
-                  downearly=rownames(pr_down_short)[which(pr_down_short$fdr<t)],
-                  downlate=rownames(pr_down_long)[which(pr_down_long$fdr<t)]
+pr_genelist<-list(up=rownames(pr_up)[which(pr_up$pfp<t)],
+                  down=rownames(pr_down)[which(pr_down$pfp<t)],
+                  upearly=rownames(pr_up_short)[which(pr_up_short$pfp<t)],
+                  uplate=rownames(pr_up_long)[which(pr_up_long$pfp<t)],
+                  downearly=rownames(pr_down_short)[which(pr_down_short$pfp<t)],
+                  downlate=rownames(pr_down_long)[which(pr_down_long$pfp<t)]
                   )
 for(i in 1:length(pr_genelist)){
   print(length(pr_genelist[[i]]))
@@ -323,7 +361,7 @@ deall1<-subset(deall,gene_name%in%unlist(pr_genelist))
 if(outputPPT=="T"){save(deall1,file=paste0(tf,"/3.2_deall.RData"))}
 ```
 
-```{r,eval=F}
+```{r,eval=T}
 load(file=paste0(tf,"/3.2_deall.RData"))
 gene<-unique(deall1$gene_name)
 htable<-matrix(ncol=length(c(short,long)) ,nrow= length(gene))
@@ -463,7 +501,7 @@ if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/2.5_PCA_eigen.pptx"),width=7,heigh
 #3 Pathway Enrichment
 ## GO analysis
 ```{r , eval=F}
-load(paste0(tf,"/pr_genelist.RData"))
+load(paste0(tf,"/pr_genelist_v1.RData"))
 ```
 
 
@@ -550,7 +588,7 @@ if(outputPPT=="T"){write.csv(kegg_all,paste0(tf,"/pr_KEGG.csv"))}
 
 
 ```{r}
-kegg_all<-read.csv(paste0(tf,"/pr_kegg.csv"))
+kegg_all<-read.csv(paste0(tf,"/pr_KEGG.csv"))
 kegg_all1<-data.frame()
 x<-unique(kegg_all$Comparison)
 for(i in 1:length(x)){
@@ -606,7 +644,7 @@ names(go_bp)<-names(go_all1)
 ```
 
 
-```{r}
+```{r,eval=F}
 #simplifyGO(go_bp[[1]][,2])
 simplifyGOFromMultipleLists(go_bp, padj_cutoff = 0.001)
 if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/3.3_GO_PR_fdr",t,"_heatmap.pptx"),width=7.5,height=4.5)}

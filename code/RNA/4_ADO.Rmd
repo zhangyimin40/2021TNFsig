@@ -3,13 +3,15 @@ title: "4_Ado homologous"
 output: html_notebook
 ---
 
-outputPPT="T"
 ```{r}
-ff<-"W:/2022Meta/Figure/RNA"#figures
-tf<-"W:/2022Meta/Table/RNA"#tables
-wd<-"W:/2022Meta/Data/RNA"
-#tf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/RNA"#tables
-#wd<-"/home/users/allstaff/zhang.yim/2022Meta/Data/RNA/"
+path="W:/2022Meta"
+# path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+
+wd<-paste0(path,"/Data/RNA")
+ff<-paste0(path,"/Figure/RNA")#figures
+tf<-paste0(path,"/Table/RNA")#tables
+
 outputPPT<-"F"  #T or F
 project1<-c(2,4,5,6,7,8,10,11) #projects with only 1 time point
 project2<-c(1,3,9) #those with 2 time points
@@ -22,6 +24,7 @@ library(ggplot2,quietly = T)
 library(export,quietly = T)
 library(clusterProfiler,quietly = T)
 library(org.Hs.eg.db,quietly = T)
+library(simplifyEnrichment)
 ```
 #mgi-id to mouse entrez id
 #https://www.informatics.jax.org/batch/summary
@@ -51,6 +54,7 @@ mgimatch$entrez_hs<-mgi_hs$EntrezGene.ID[match(mgimatch$key,mgi_hs$key)]
 ado_gene_ms<-bitr(mgimatch$entrez_hs, fromType="ENTREZID", toType="SYMBOL", OrgDb="org.Hs.eg.db")
 if(outputPPT=="T"){save(ado_gene_ms,file=paste0(tf,"/4.2_ado_gene_ms.RData"))}
 ```
+
 ```{r}
 load(file=paste0(tf,"/pr_genelist.RData"))
 load(file=paste0(tf,"/4.2_ado_gene_ms.RData"))
@@ -103,7 +107,7 @@ for(i in 1:length(go_all1)){
 names(go_bp)<-names(go_all1)
 ```
 
-```{r}
+```{r,eval=F}
 simplifyGOFromMultipleLists(go_bp, padj_cutoff = 0.001)
 if(outputPPT=="T"){graph2ppt(file=paste0(ff,"/4.3_GO_PR+ado_heatmap_fdr",cutoff,".pptx"),width=7.5,height=4.5)}
 ```

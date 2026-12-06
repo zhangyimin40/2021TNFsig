@@ -1,0 +1,233 @@
+---
+title: "9. Promotor of signature genes and sequence analysis"
+output:
+  html_document:
+    theme: flatly
+    code_folding: hide
+    toc: true
+    toc_float:
+      collapsed: true
+  pdf_document:
+    latex_engine: xelatex
+    toc: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  message = FALSE,   # Hide loading messages
+  warning = FALSE,   # Hide warnings
+  #echo = FALSE,      # Hide code
+  results = 'markup'
+)
+```
+
+🔬 Overview: Analysis of the motif in 2kb promoter region in TNF signature gene sequence
+
+# Define Project Paths and File Structure
+This section defines the working directory structure for the RNA-seq analysis, including paths for input data, output figures, and result tables. It ensures that all necessary folders are created.
+```{r}
+path="W:/2022Meta"
+path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+
+folder.name<-"RNA"
+
+wd1<-paste0(path)
+wd<-paste0(path,"/Data/",folder.name)
+ff<-paste0(path,"/Figure/",folder.name)#figures
+tf<-paste0(path,"/Table/",folder.name)#tables
+
+dir.create(wd,showWarnings = F)
+dir.create(ff,showWarnings = F)
+dir.create(tf,showWarnings = F)
+output<-"F"  #T or F
+Projectno="promotor"
+
+required_packages=c("biomaRt","org.Hs.eg.db","reshape2","dplyr","BSgenome.Hsapiens.UCSC.hg38","GenomicRanges","ggplot2")
+# BiocManager::install(required_packages)
+invisible(lapply(required_packages, library, character.only = TRUE))
+```
+
+```{r}
+load(paste0(path,"/signature/3signature_1.RData"))
+TNFsig=pr2$combine
+```
+
+
+```{r,eval=F}
+# 连接Ensembl
+#ensembl <- useMart("ensembl", dataset = "hsapiens_gene_ensembl")
+ensembl <- useEnsembl(
+  biomart = "genes",
+  dataset = "hsapiens_gene_ensembl",
+  mirror = "asia"  # 也可以是 "us"、"useast"、"www"
+)
+
+# 获取基因注释
+genes <- TNFsig
+annotation <- getBM(attributes = c('ensembl_gene_id', 'external_gene_name', 'description', 'chromosome_name', 'start_position', 'end_position'),
+                    filters = 'external_gene_name',
+                    values = genes,
+                    mart = ensembl)
+
+# 获取启动子区域序列：TSS转录启动微点上游 2000bp，TSS 本身不包含在内
+gene_coords_detailed <- getBM(
+  attributes = c("hgnc_symbol", "ensembl_transcript_id", "transcript_length", 
+                 "transcription_start_site", "strand", "chromosome_name"),
+  filters = "hgnc_symbol",
+  values = genes,
+  mart = ensembl
+)
+
+# 每个基因选择最长的转录本
+gene_coords <- gene_coords_detailed %>%
+  group_by(hgnc_symbol) %>%
+  top_n(1, transcript_length) %>%
+  ungroup()
+
+
+# 构建启动子区域 GRanges 对象（注意链方向）
+promoter_ranges <- GRanges(
+  seqnames = paste0("chr", gene_coords$chromosome_name),
+  strand = ifelse(gene_coords$strand == 1, "+", "-"),
+  ranges = IRanges(
+    start = ifelse(gene_coords$strand == 1,
+                   gene_coords$transcription_start_site - 2000,
+                   gene_coords$transcription_start_site),
+    end = ifelse(gene_coords$strand == 1,
+                 gene_coords$transcription_start_site - 1,
+                 gene_coords$transcription_start_site + 1999)
+  ),
+  gene = gene_coords$hgnc_symbol
+)
+
+# 处理负数坐标（起始点不能小于1）
+start(promoter_ranges)[start(promoter_ranges) < 1] <- 1
+
+# 提取序列
+promoter_seqs <- getSeq(BSgenome.Hsapiens.UCSC.hg38, promoter_ranges)
+
+# 命名
+names(promoter_seqs) <- paste0(promoter_ranges$gene, "_promoter")
+
+# 写出为 FASTA 文件
+writeXStringSet(promoter_seqs, filepath = paste0(tf,"/9_promoter_sequences.fa"))
+```
+# FIMO
+
+ 在每个基因的 promoter 区域（2000bp upstream of TSS）中，motif 相对于该序列起点的位置（1-based）
+也就是：
+离 TSS 越远，start 越小；离 TSS 越近，start 越大。
+
+```{r}
+fimo<-read.table(paste0(tf,"/9_FIMO/fimo.tsv"), header = TRUE, sep = "\t", stringsAsFactors = FALSE)
+fimo$target<-gsub("_promoter","",fimo$sequence_name)
+
+fimo.interest<-fimo %>% filter(motif_alt_id%in%c("NFKB1","NFKB2","RELA"))
+
+library(ggplot2)
+library(dplyr)
+
+# 简化名称（可选）
+fimo_plot <- fimo.interest %>%
+  mutate(qval_label = paste0("q=", signif(q.value, 2)))
+
+  # filter(q.value<0.05)
+
+fimo_plot$qval_group <- cut(
+  fimo_plot$q.value,
+  breaks = c(0, 0.001, 0.01, 0.05, 1),
+  labels = c("q<0.001", "q<0.01", "q<0.05", "NS")
+)
+
+fimo_plot$qval_label_show <- ifelse(fimo_plot$q.value < 0.05,
+                                     fimo_plot$qval_label, NA)
+
+```
+
+
+```{r}
+library(ggrepel)
+
+ggplot(fimo_plot) +
+  geom_segment(aes(
+    x = start, xend = stop,
+    y = sequence_name, yend = sequence_name,
+    color = motif_alt_id
+  ), size = 3) +
+
+  geom_point(aes(
+    x = (start + stop) / 2,
+    y = sequence_name,
+    color = motif_alt_id,
+    size = -log10(q.value + 1e-10)
+  ), shape = 21, fill = "white", stroke = 1) +
+
+  ggrepel::geom_text_repel(aes(
+  x = (start + stop) / 2,
+  y = sequence_name,
+  label = qval_label_show,
+  color = motif_alt_id
+),
+  size = 3,
+  box.padding = 0.3,
+  point.padding = 0.2,
+  max.overlaps = Inf,
+  direction = "y"
+  ) +
+  theme_minimal() +
+  scale_color_brewer(palette = "Set2") +
+  labs(
+    title = "Motif positions on sequences (FIMO)",
+    x = "Position on sequence",
+    y = "Sequence",
+    color = "Motif",
+    size = "-log10(q-value)"
+  )+
+  scale_size_continuous(range = c(1.5, 6))
+```
+
+```{r}
+fimo.interest$dist_to_TSS <- 2000 - fimo.interest$start
+
+ggplot(fimo.interest, aes(x = dist_to_TSS, fill = motif_alt_id, color = motif_alt_id)) +
+  geom_density(alpha = 0.3, size = 1.2) +
+  theme_minimal() +
+  labs(
+    title = "Motif density relative to TSS",
+    x = "Distance to TSS (bp, upstream)",
+    y = "Density",
+    fill = "Motif ID",
+    color = "Motif ID"
+  ) +
+  scale_x_reverse() +  # TSS 在右侧，越左越远
+  geom_vline(xintercept = 0, linetype = "dashed", color = "black") +
+  theme(
+    legend.position = "top",
+    plot.title = element_text(hjust = 0.5)
+  )
+
+```
+
+# TRRUST databse
+known TF-target pair
+https://www.grnpedia.org/trrust/
+TRRUST v2: an expanded reference database of human and mouse transcriptional regulatory interactions. Nucleic Acids Research 26 Oct, 2017
+
+```{r}
+trrust<-read.csv(paste0(tf,"/9_FIMO/trust_human_raw.csv"), header = TRUE)
+trrust.sig <- trrust %>% 
+  filter(target %in% pr2$combine )
+
+# 做 inner join 匹配
+matched_pairs <- inner_join(
+  fimo,
+  trrust.sig,
+  by = c("motif_alt_id" = "TF", "target" = "target")
+)
+
+matched_pairs
+
+# write.csv(matched_pairs,paste0(tf,"/9_FIMO/FIMO+TRRUST.csv"))
+```
+

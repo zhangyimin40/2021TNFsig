@@ -1,0 +1,239 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+#1 Load data
+```{r}
+path="W:/2022Meta"
+#path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+
+wd<-paste0(path,"/Data/RNA")
+ff<-paste0(path,"/Figure/RNA")#figures
+tf<-paste0(path,"/Table/RNA")#tables
+
+dir.create(wd,showWarnings = F)
+dir.create(ff,showWarnings = F)
+dir.create(tf,showWarnings = F)
+output<-"F"  #T or F
+
+pack=c("ggplot2","RobustRankAggreg","export")
+# BiocManager::install(pack)
+lapply(pack,library,character.only = T,verbose=F)
+```
+
+```{r}
+DEfreq<-read.csv(paste0(wd,"/../../Table/RNA/2_DEfreq.csv"))[,-1]
+
+DEt<-read.csv(file=paste0(tf,"/1_tall_1.csv"))
+names(DEt)[1]<-"gene"
+DEt$t<-rowMeans(DEt[,-1],na.rm=T)
+DEt$rank.up<-rank(-DEt$t, ties.method = "average")
+DEt$rank.down<-rank(DEt$t)
+
+PRup<-read.csv(file=paste0(tf,"/3_PRup.csv"))
+PRdown<-read.csv(file=paste0(tf,"/3_PRdown.csv"))
+
+Fisher<-read.csv(paste0(tf,"/6_Fisher'sP.csv"))[,-1]
+```
+
+```{r}
+# how many non-nas in the DE t table
+DEt$n<-apply(DEt[,grep("Project",names(DEt))],1,function(x){sum(is.na(x)==F)})
+min(DEt$n)
+median(DEt$n)
+barplot(table(DEt$n))
+```
+
+## pooled t (wit weight)
+Chang, L. C., Lin, H. M., Sibille, E., & Tseng, G. C. (2013). Meta-analysis methods for combining multiple expression profiles. Bioinformatics, 29(8), 109–117.
+
+"For t-based statistics, a fixed-effect meta-analysis was implemented by computing a weighted average of t-statistics, with weights proportional to the study sample sizes."
+```{r}
+#weight - numbers of samples in each study
+samples<-read.csv(paste0(wd,"/Sample_info.csv"))
+a<-as.matrix(table(samples$project))
+sample_no<-data.frame(study=rownames(a),sample_n=a)
+sample_no$study<-as.factor(sample_no$study)
+sample_no$sample_n<-as.numeric(sample_no$sample_n)
+sample_no$sample_n[which(sample_no$study=="11")]<-sample_no$sample_n[which(sample_no$study==11)]/2
+
+# 提取 Project 后面的数字
+project_numbers <- gsub("Project(\\d+).*", "\\1", names(DEt))
+# 只保留有匹配数字的项
+project_numbers1<-project_numbers[grepl("Project\\d+", names(DEt))]
+weight<-sample_no$sample_n[match(project_numbers1,sample_no$study)]
+weight2<-weight/sum(weight)
+
+DEt_pooled<-DEt
+DEt_pooled$t.pooled<-apply(DEt[,grep("Project\\d+", names(DEt))],1,function(x){
+  sum(weight2*x,na.rm=T)
+})
+DEt_pooled$rank.up.pool<-rank(-DEt_pooled$t.pooled, ties.method = "average")
+DEt_pooled$rank.down.pool<-rank(DEt_pooled$t.pooled)
+```
+
+### Alternative formula
+
+Chang, L. C., Lin, H. M., Sibille, E., & Tseng, G. C. (2013). Meta-analysis methods for combining multiple expression profiles. Bioinformatics, 29(8), 109–117.
+
+"For t-based statistics, a fixed-effect meta-analysis was implemented by computing a weighted average of t-statistics, with weights proportional to the study sample sizes."
+```{r,eval=F}
+# 计算权重 effect size
+weights <- sqrt(weight)  # 或者用样本量等作为权重
+# 合并 t 值
+DEt_numeric <- as.data.frame(lapply(DEt[,grep("Project\\d+", names(DEt))], function(x) as.numeric(as.character(x))))
+DEt_matrix <- as.matrix(DEt_numeric)
+pooled_t <- apply(DEt_matrix, 1, function(t_vals) {
+  valid_idx <- which(!is.na(t_vals))
+  if (length(valid_idx) == 0) {
+    return(NA)
+  }
+  sum(t_vals[valid_idx] * weights[valid_idx]) / sqrt(sum(weights[valid_idx]^2))
+})
+
+DEt_pooled<-DEt
+DEt_pooled$t.pooled<-pooled_t 
+DEt_pooled$rank.up.pool<-rank(-DEt_pooled$t.pooled, ties.method = "average")
+DEt_pooled$rank.down.pool<-rank(DEt_pooled$t.pooled)
+```
+
+
+```{r}
+# metafor包进行效应值合并
+# library(metafor)
+# meta_res <- rma(yi = logFC, sei = se, data = your_data)
+# summary(meta_res)
+```
+
+```{r}
+#replace DEt table
+DEt$t<-DEt_pooled$t.pooled
+DEt$rank.up<-DEt_pooled$rank.up.pool
+DEt$rank.down<-DEt_pooled$rank.down.pool
+```
+
+
+# RRA
+## summary table
+```{r}
+gene<-unique(c(DEt$gene,PRup$gene,PRdown$gene,Fisher$gene))
+tab_all<-data.frame(gene=gene,DEup=NA,PRup=NA,Fisherup=NA,DEdown=NA,PRdown=NA,Fisherdown=NA)
+tab_all$DEup<-DEt$rank.up[match(gene,DEt$gene)]
+tab_all$DEdown<-DEt$rank.down[match(gene,DEt$gene)]
+
+tab_all$PRup<-PRup$rank[match(gene,PRup$gene)]
+tab_all$PRdown<-PRdown$rank[match(gene,PRdown$gene)]
+
+tab_all$Fisherup<-Fisher$rank_up[match(gene,Fisher$gene)]
+tab_all$Fisherdown<-Fisher$rank_down[match(gene,Fisher$gene)]
+```
+
+
+
+## aggregate rank
+### up table
+```{r}
+#method：Robust Rank Aggregation (RRA)
+# remove rows with >2 nas
+k="DEup|PRup|Fisherup"
+
+df <-tab_all[,c(1,grep(k,names(tab_all)))]
+rank_columns <-names(tab_all)[grep(k,names(tab_all))] 
+df$non_na_count <- rowSums(!is.na(df[, rank_columns]))
+df_filtered <- df[df$non_na_count >= 2, ]
+
+# 构建排名列表（字符向量）
+rank_lists <- list()
+for (col in rank_columns) {
+  ranked_genes <- df_filtered[order(df_filtered[[col]], na.last = NA), "gene"]
+  rank_lists[[col]] <- as.character(ranked_genes)
+}
+
+# 使用 RRA 进行整合
+resultup <- aggregateRanks(glist = rank_lists, method = "RRA")
+
+resultup
+```
+
+
+### down table
+```{r}
+k="DEdown|PRdown|Fisherdown"
+
+df <-tab_all[,c(1,grep(k,names(tab_all)))]
+rank_columns <-names(tab_all)[grep(k,names(tab_all))] 
+df$non_na_count <- rowSums(!is.na(df[, rank_columns]))
+df_filtered <- df[df$non_na_count >= 2, ]
+
+# 构建排名列表（字符向量）
+rank_lists <- list()
+for (col in rank_columns) {
+  ranked_genes <- df_filtered[order(df_filtered[[col]], na.last = NA), "gene"]
+  rank_lists[[col]] <- as.character(ranked_genes)
+}
+
+# 使用 RRA 进行整合
+resultdown <- aggregateRanks(glist = rank_lists, method = "RRA")
+
+resultdown
+```
+
+
+
+
+## final table
+```{r}
+tab_all$Scoreup<-resultup$Score[match(gene,resultup$Name)]
+tab_all$Scoredown<-resultdown$Score[match(gene,resultdown$Name)]
+
+#adjust p values
+#https://stackoverflow.com/questions/69239238/robustrankaggreg-r-package-multiple-testing
+tab_all$P_up.adj<-tab_all$Scoreup*length(rank_lists)
+tab_all$P_up.adj<-p.adjust(tab_all$P_up.adj, method="BH")
+tab_all$P_down.adj<-tab_all$Scoredown*length(rank_lists)
+tab_all$P_down.adj<-p.adjust(tab_all$P_down.adj, method="BH")
+
+tab_all$Rank_up<-rank(tab_all$P_up.adj,na.last=T)
+tab_all$Rank_down<-rank(tab_all$P_down.adj,na.last=T)
+
+gene.up<-tab_all$gene[which(tab_all$P_up.adj<0.05)] #276
+gene.down<-tab_all$gene[which(tab_all$P_down.adj<0.05)] #5
+
+tab_all$P.min<-apply(tab_all[,c(grep("adj",names(tab_all)))],1,min)
+tab_all$direction<-"Up"
+tab_all$direction[which(tab_all$P.min==tab_all$P_down.adj)]<-"Down"
+tab_all$direction[which(tab_all$P_up.adj==tab_all$P_down.adj)]<-""
+tab_all$rank.mix<-rank(tab_all$P.min)
+
+#write.csv(tab_all,paste0(tf,"/8_Rank_3sig.csv"),row.names=F)
+#write.csv(tab_all,paste0(tf,"/8_Rank_3sig_pooled.csv"),row.names=F)
+```
+
+# Write gene list
+```{r,eval=F}
+load(paste0(path,"/signature/3signature_1.RData"))
+pr2$combine<-tab_all$gene[which(tab_all$Rank_up<11)]
+save(pr2,file=paste0(path,"/signature/3signature_1.RData"))
+```
+
+
+# select gene
+```{r}
+tab_all<-read.csv(paste0(tf,"/8_Rank_3sig_pooled.csv"))
+n<-sum(tab_all$P.min<0.05)
+print(n)#382
+n*0.05 #19.1
+
+tab_all1<-subset(tab_all,rank.mix<40)
+
+ggplot(tab_all1, aes(x = rank.mix, y = -log10(tab_all1$P.min))) +
+  geom_line(color = "blue", size = 1, linetype = "solid") +
+  geom_point(color = "red", size = 3) +
+  labs(title = "-log10 P of combined genes", x = "rank", y = "-log 10 P") +
+  theme_minimal()
+
+tab_all1<-subset(tab_all,rank.mix<1000)
+```
+

@@ -1,0 +1,730 @@
+---
+title: "1 RNA-seq meta analysis -- 10. Test TNF score in all RNA studies"
+output:
+  html_document:
+    theme: flatly
+    code_folding: hide
+    toc: true
+    toc_float:
+      collapsed: true
+  pdf_document:
+    latex_engine: xelatex
+    toc: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  message = FALSE,   # Hide loading messages
+  warning = FALSE,   # Hide warnings
+  #echo = FALSE,      # Hide code
+  results = 'markup'
+)
+```
+
+
+# library
+```{r include=FALSE}
+path="W:/2022Meta"
+path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+
+wd<-paste0(path,"/Data/RNA")
+tf<-paste0(path,"/Table/RNA")
+ff<-paste0(path,"/Figure/RNA")
+
+project1<-c(2,4,5,6,7,8,10,11) #projects with only 1 time point
+project2<-c(1,3,9) #those with 2 time points
+project<-c(project1,project2)
+
+project.vali=c(1:4,6:10)
+
+output<-"F"  #T or F
+
+pack=c("singscore","ggplot2","export","dplyr","ggcorrplot","stringr")
+# BiocManager::install(pack)
+invisible(lapply(pack, library, character.only = TRUE))
+
+load(paste0(path,"/signature/3signature_1.RData"))
+sname=c("si","sort","Control|TNF","si")
+```
+
+# P1-11 data
+```{r}
+rnaexp<-read.csv(paste0(tf,"/logCPMall.csv"),check.names = F)[,-1]
+names(rnaexp)<-gsub("X","",names(rnaexp))
+
+#sample
+samples1<-read.csv(paste0(wd,"/Sample_info.csv"),header=T)
+samples1<-samples1[,-grep("sra",names(samples1))]
+samples1$t<-samples1$time
+samples1$time<-as.factor(samples1$time)
+time_point<-levels(samples1$time)
+samples1$time<-as.character(samples1$time)
+for (i in 1:length(time_point)) {
+  samples1$time[which(samples1$time==time_point[i])]<-paste0("t",i-1)
+}
+samples1 <- samples1 %>%
+  filter(!grepl("-L2", note)) %>%                  # 去掉 note 中含有 -L2 的行
+  mutate(sample = gsub("_1", "", sample)) 
+
+samples1$cell.type2 <- sapply(tolower(samples1$cell.line), function(cell) {
+  case_when(
+    str_detect(cell, "hela|ht-29|hek ?293|u2os|epithelial") ~ "Epithelial",
+    str_detect(cell, "huvec|hmvecl|endothelial") ~ "Endothelial",
+    str_detect(cell, "fibroblast") ~ "Fibroblast",
+    str_detect(cell, "jurkat|t cell") ~ "Lymphoid",
+    TRUE ~ "Other"
+  )
+})
+```
+
+## score
+```{r}
+# 加载 signature 基因集（合并后频率 >=14）
+sig1 <- pr2$combine  # DE 合并 signature
+
+# 载入 hypoxia signature，区分方向
+hyposig <- read.table(paste0(path, "/Data/RNA/hypoxia/sig_KH/pan_union.txt"),
+                      header = TRUE, sep = "\t", fill = TRUE)
+sig1hypo <- hyposig$GeneSymbol[which(hyposig$direction == "up")]
+sig2hypo <- hyposig$GeneSymbol[which(hyposig$direction == "down")]
+
+# 使用 singscore 对 logCPM 数据排序（转录组表达打分的基础）
+tab<-as.matrix(rnaexp[,-1])
+mode(tab) <- "numeric" 
+rownames(tab)<-make.names(rnaexp[,1],unique = T)
+
+# 设置允许的最大 NA 比例，比如最多允许 20% 的 NA 0.2
+na_threshold <- 0
+# 计算每行 NA 的比例
+na_fraction <- rowSums(is.na(tab)) / ncol(tab)
+# 保留 NA 比例低于阈值的行
+tab_filtered <- tab[na_fraction <= na_threshold, ]
+
+rankData <- singscore::rankGenes(tab_filtered)
+
+# ✅ 单方向 gene sets
+gene_set_single_direction <- list(
+  DE = sig1,
+  TNFhallmark= c(pr2$Hallmarkup,pr2$Hallmarkdown),
+  hypoxia = pr2$hypoxia
+)
+
+
+# ✅ 双方向 gene sets
+gene_set_bidirectional <- list(
+  DE = list(up = pr2$DEup, down = pr2$DEdown),
+  TNFhallmark = list(up = pr2$Hallmarkup, down = pr2$Hallmarkdown),
+  hypoxia = list(up = sig1hypo, down = sig2hypo)
+)
+
+
+# ✅ 无方向打分（用于整体 signature 富集）
+scoredf <- simpleScore(rankData, upSet = sig1)
+scoredf.TNFhallmark<- simpleScore(rankData,upSet = c(pr2$Hallmarkup,pr2$Hallmarkdown))
+scoredf.hypoxia <- simpleScore(rankData, upSet =pr2$hypoxia)
+
+#c("TSC22D3","ZNF503") "ID1" # down reg in DE
+ 
+# ✅ 有方向打分（根据上调与下调基因计算 signed score）
+# scoredf <- simpleScore(rankData, upSet = pr2$DEup,downSet=pr2$DEdown)
+#scoredf.TNFhallmark<- simpleScore(rankData, downSet = pr2$Hallmarkdown,upSet =pr2$Hallmarkup)
+#scoredf.hypoxia <- simpleScore(rankData, upSet =sig1hypo,downSet=sig2hypo)
+
+samples1$tnfscore<-scoredf$TotalScore
+samples1$TNFhallmarkscore<-scoredf.TNFhallmark$TotalScore
+samples1$hypoxia.score<-scoredf.hypoxia$TotalScore
+```
+
+## correlation between scores
+```{r}
+# 提取score列
+score_cols <- grep("[A-Za-z\\.]+score",names(samples1))
+score_data <- samples1[, score_cols]
+
+# 计算相关矩阵和p值矩阵（Pearson相关）
+cor_mat <- cor(score_data, use = "pairwise.complete.obs", method = "pearson")
+
+# 计算p值矩阵
+cor_p_mat <- matrix(NA, nrow = length(score_cols), ncol = length(score_cols))
+colnames(cor_p_mat) <- rownames(cor_p_mat) <- score_cols
+
+for (i in 1:length(score_cols)) {
+  for (j in 1:length(score_cols)) {
+    test <- cor.test(score_data[[i]], score_data[[j]], method = "pearson")
+    cor_p_mat[i, j] <- test$p.value
+  }
+}
+
+# 绘制相关系数热图
+ggcorrplot(cor_mat, 
+           method = "circle",          # 圆形图标
+           type = "lower",            # 只显示下三角
+           p.mat = cor_p_mat,         # 显著性p值矩阵
+           sig.level = 0.05,          # 显著性阈值
+           insig = "blank",           # 不显著的留空
+           lab = TRUE,                # 显示相关系数数字
+           lab_size = 4,
+           colors = c("blue", "white", "red"),
+           title = "Correlation matrix of signature scores",
+           legend.title = "Correlation")
+
+```
+##color
+```{r}
+group <- as.factor(samples1$group)
+group.col <- group
+levels(group)
+levels(group.col) <- palettetown::pokepal(pokemon = 137, spread = nlevels(group))# mod non res
+```
+
+## compare to hallmark
+```{r}
+# tnfscore vs group
+p1 <- ggplot(samples1, aes(x = group, y = tnfscore, fill = group)) +
+  geom_boxplot(alpha = 0.7) +
+  geom_jitter(width = 0.2) +
+  labs(title = "TNF Score by Treatment Group", y = "tnfscore") +
+  theme_minimal()
+
+# TNFhallmarkscore vs group
+p2 <- ggplot(samples1, aes(x = group, y = TNFhallmarkscore, fill = group)) +
+  geom_boxplot(alpha = 0.7) +
+  geom_jitter(width = 0.2) +
+  labs(title = "TNF Hallmark Score by Treatment Group", y = "TNFhallmarkscore") +
+  theme_minimal()
+
+p1; p2
+
+```
+
+```{r}
+# t-test for tnfscore
+t_tnf <- t.test(tnfscore ~ group, data = samples1)
+t_hallmark <- t.test(TNFhallmarkscore ~ group, data = samples1)
+
+t_tnf$p.value       # p-value for tnfscore
+t_hallmark$p.value  # p-value for TNFhallmarkscore
+```
+
+```{r}
+library(pROC)
+
+# 制作二分类变量
+samples1$group_binary <- ifelse(samples1$group == "Treated", 1, 0)
+
+roc_tnf <- roc(samples1$group_binary, samples1$tnfscore)
+roc_hallmark <- roc(samples1$group_binary, samples1$TNFhallmarkscore)
+
+auc(roc_tnf)
+auc(roc_hallmark)
+
+# 可视化
+plot(roc_tnf, col = "red", print.auc = TRUE, main = "TNF Score vs TNF Hallmark")
+plot(roc_hallmark, col = "blue", add = TRUE, print.auc = TRUE, print.auc.y = 0.4)
+legend("bottomright", legend = c("tnfscore", "TNFhallmark"), col = c("red", "blue"), lwd = 2)
+
+```
+
+
+## Cross plot
+```{r}
+ggplot(samples1, aes(x = hypoxia.score, y = tnfscore, color = group)) +
+  geom_point(size = 3, alpha = 0.8) +
+  scale_color_manual(values = levels(group.col) )+
+  theme_minimal(base_size = 14) +
+  labs(
+    x = "Hypoxia Signature Score",
+    y = "TNF Signature Score",
+    color = "Group",
+    title = "Hypoxia vs TNF Signature Scores by Group"
+  ) +
+  theme(
+    panel.grid = element_blank(),
+    legend.position = "right"
+  )
+
+samples1$project<-factor(samples1$project)
+  
+ggplot(samples1, aes(x = hypoxia.score, y = tnfscore, color = project)) +
+  geom_point(size = 3, alpha = 0.8) +
+  theme_minimal(base_size = 14) +
+  labs(
+    x = "Hypoxia Signature Score",
+    y = "TNF Signature Score",
+    title = "Hypoxia vs TNF Signature Scores by Study"
+  ) +
+  theme(
+    panel.grid = element_blank(),
+    legend.position = "right"
+  )
+
+ggplot(samples1, aes(x = hypoxia.score, y = tnfscore, color = cell_type)) +
+  geom_point(size = 3, alpha = 0.8) +
+  theme_minimal(base_size = 14) +
+  labs(
+    x = "Hypoxia Signature Score",
+    y = "TNF Signature Score",
+    title = "Hypoxia vs TNF Signature Scores by Cell Type"
+  ) +
+  theme(
+    panel.grid = element_blank(),
+    legend.position = "right"
+  )
+
+ggplot(samples1, aes(x = hypoxia.score, y = tnfscore, color = cell.type2)) +
+  geom_point(size = 3, alpha = 0.8) +
+  theme_minimal(base_size = 14) +
+  labs(
+    x = "Hypoxia Signature Score",
+    y = "TNF Signature Score",
+    title = "Hypoxia vs TNF Signature Scores by Cell Type"
+  ) +
+  theme(
+    panel.grid = element_blank(),
+    legend.position = "right"
+  )
+
+ggplot(samples1, aes(x = hypoxia.score, y = tnfscore, color = t)) +
+  geom_point(size = 3, alpha = 0.8) +
+  theme_minimal(base_size = 14) +
+  labs(
+    x = "Hypoxia Signature Score",
+    y = "TNF Signature Score",
+    title = "Hypoxia vs TNF Signature Scores by Time"
+  ) +
+  theme(
+    panel.grid = element_blank(),
+    legend.position = "right"
+  )
+
+ggplot(samples1, aes(x = hypoxia.score, y = tnfscore, color = tnf_ng_ml)) +
+  geom_point(size = 3, alpha = 0.8) +
+  theme_minimal(base_size = 14) +
+  labs(
+    x = "Hypoxia Signature Score",
+    y = "TNF Signature Score",
+    title = "Hypoxia vs TNF Signature Scores by Time point"
+  ) +
+  theme(
+    panel.grid = element_blank(),
+    legend.position = "right"
+  )
+
+if(output=="T"){
+  graph2ppt(file=paste0(ff,"/1_Cross_TNF+Hypoxia.pptx"),width=5,height=5)}
+
+cor.test(samples1$tnfscore,samples1$hypoxia.score) #correlation test
+```
+
+## Box plot - study
+```{r}
+ggplot(samples1, aes(x = time, y = tnfscore, fill = time)) +
+  geom_boxplot(alpha = 0.7) +
+  geom_jitter(width = 0.2, shape = 21, color = "black") +
+  facet_wrap(~ cell.line) +
+  labs(title = "TNF Score Across Time Points and Cell Lines",
+       x = "Time Point", y = "TNF Score") +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+```
+
+
+## line plot
+```{r}
+# 确保 time 列是有序因子（如 t0 < t1 < t2）
+samples1$time <- factor(samples1$time, levels = paste0("t",0:11))
+
+ggplot(samples1, aes(x = time, y = tnfscore, group = cell.line, color = cell.line)) +
+  stat_summary(fun = mean, geom = "line", size = 1.2) +
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.2) +
+  labs(title = "Mean TNF Score Over Time by Cell Line",
+       x = "Time", y = "TNF Score") +
+  theme_minimal()
+```
+
+## jitter - cell type
+```{r}
+ggplot(samples1, aes(x = time, y = tnfscore, color = cell_type)) +
+  geom_jitter(width = 0.25, alpha = 0.8, size = 2) +
+  facet_wrap(~ cell_type) +
+  theme_minimal() +
+  labs(title = "TNF Score Across Time and Cell Types",
+       x = "Time", y = "TNF Score")
+
+ggplot(samples1, aes(x = time, y = tnfscore, color = cell.type2)) +
+  geom_jitter(width = 0.25, alpha = 0.8, size = 2) +
+  facet_wrap(~ cell.type2) +
+  theme_minimal() +
+  labs(title = "TNF Score Across Time and Cell Types",
+       x = "Time", y = "TNF Score")
+```
+
+
+# Vali data 
+## Generate meta and score
+```{r,eval=F}
+meta.vali <- list()
+
+i = 0
+for(Projectno in project.vali){
+  i = i + 1
+  study = paste0("Validation data ", Projectno)
+  wd1 <- paste0(path, "/Data/RNA/Vali/", Projectno)
+  ff1 <- paste0(path, "/Figure/RNA/validation/", Projectno)
+  tf1 <- paste0(path, "/Table/RNA/validation/", Projectno)
+  
+  meta <- read.csv(paste0(wd1, "/Sample_info.csv"))
+
+  # 可选：添加项目编号列以标记来源
+  meta$Project <- Projectno
+
+  meta.vali[[i]] <- meta
+}
+
+meta.vali.all <- bind_rows(meta.vali)
+
+meta.vali.all <- meta.vali.all %>%
+  # ① 把 time_h 转为分钟并填补 time 为空的地方
+  mutate(
+    time_h = ifelse(Project == "1",
+                    as.numeric(time) / 60,
+                    time_h)
+  ) %>%
+  
+  # ② 对 Project1：如果 treat == "Sham"，group 设为 "Control"，否则复制 treat
+  # ③ 对 Project1，把 cell 设置为 "HUVEC"
+  mutate(
+    cell = ifelse(Project == "1", "HUVEC", cell)
+  )  %>%
+  mutate(
+    group = case_when(
+      Project == "1" & treat == "Sham" ~ "control",
+      Project == "1" & treat == "TNF" ~ "treat",
+      TRUE ~ group
+    )
+  )
+
+# write.csv(meta.vali.all,paste0(path,"/Table/RNA/validation/Sample_info_all.csv"))
+```
+
+
+
+
+```{r,eval=F}
+score.vali.tnf<-list()
+score.vali.hallmark<-list()
+score.vali.hypoxia<-list()
+
+i=0
+
+for(Projectno in project.vali){
+  i=i+1
+  
+  study=paste0("Validation data ",Projectno)
+  wd<-paste0(path,"/Data/RNA/Vali/",Projectno)
+  ff<-paste0(path,"/Figure/RNA/validation/",Projectno)#figures
+  tf<-paste0(path,"/Table/RNA/validation/",Projectno)#tables
+
+# load data
+  rna<-read.csv(paste0(wd,"/rna.csv"))
+  names(rna)[grep("Gene$",names(rna))]<-"gene"
+  names(rna)[grep("GENE$",names(rna))]<-"gene"
+  names(rna)[grep("gene_name",names(rna))]<-"gene"
+  rna<-rna[which(rna$gene!=""),]
+
+  meta<-read.csv(paste0(wd,"/Sample_info.csv"))
+  if(length(grep("group|treat|differentiation",names(meta)))==1){
+    meta[,grep("group|treat|differentiation",names(meta))]<-as.factor(meta[,grep("group|treat|differentiation",names(meta))])
+  }else{
+    meta[,grep("group|treat|differentiation",names(meta))]<-lapply(meta[,grep("group|treat|differentiation",names(meta))],as.factor)
+  }
+  meta[,grep("time_h|concentration",names(meta))]<-lapply(meta[,grep("time_h|concentration",names(meta))],as.numeric)
+
+  
+  if(Projectno%in%c(1)){
+  exp<-as.matrix(rna[,-c(1:3)])
+  }
+  if(Projectno%in%c(2:5)){
+    exp<-as.matrix(rna[,c(grep(sname[Projectno],names(rna)))])
+    colnames(exp)<-meta$sample[match(colnames(exp),meta$name)]
+  }
+  if(Projectno%in%c(6:10)){
+    exp<-as.matrix(rna[,match(meta$name,names(rna))])
+    colnames(exp)<-meta$sample[match(colnames(exp),meta$name)]
+  }
+  rownames(exp)<-make.names(rna$gene,unique = T)
+  rankData <- rankGenes(exp)
+
+print(Projectno)
+
+score.vali.tnf[[i]]<-simpleScore(rankData, upSet = sig1)
+score.vali.hallmark[[i]]<-simpleScore(rankData, upSet = unique(gene_set_single_direction$TNFhallmark) )
+score.vali.hypoxia[[i]]<-simpleScore(rankData, upSet = unique(gene_set_single_direction$hypoxia))
+
+}
+
+```
+
+```{r,eval=F}
+samples.vali<-read.csv(paste0(path,"/Table/RNA/validation/Sample_info_all.csv"),row.names = 1)
+# 初始化 samples.vali，确保有 Project 和 SampleID 列
+samples.vali$tnfscore <- NA
+samples.vali$TNFhallmarkscore <- NA
+samples.vali$hypoxia.score <- NA
+
+# 遍历项目，合并每个评分
+for(i in seq_along(project.vali)){
+  proj <- project.vali[i]
+  
+  # 取出对应的评分表
+  tnf_tab <- score.vali.tnf[[i]]
+  hall_tab <- score.vali.hallmark[[i]]
+  hyp_tab <- score.vali.hypoxia[[i]]
+  
+  # 筛选samples.vali对应项目行
+  idx <- which(samples.vali$Project == proj)
+  
+  # 以 SampleID 为例，如果你用的是其他唯一列，换成对应名称
+  # 先确认列名
+  # 假设评分表和samples.vali中唯一样本ID列都是SampleID
+  
+  # 合并 tnfscore
+  samples.vali$tnfscore[idx] <- tnf_tab$TotalScore
+  # 合并 hallmarkscore
+  samples.vali$TNFhallmarkscore[idx] <- hall_tab$TotalScore
+  # 合并 hypoxiascore
+  samples.vali$hypoxia.score[idx] <- hyp_tab$TotalScore
+}
+# write.csv(samples.vali,paste0(path,"/Table/RNA/validation/Sample_info_all.csv"))
+```
+
+
+## Read data
+```{r}
+samples.vali<-read.csv(paste0(path,"/Table/RNA/validation/Sample_info_all.csv"),row.names = 1)
+# 假设有个向量：
+cells <- unique(samples.vali$cell)
+
+# 给细胞分类函数
+cell_classify <- function(cell) {
+  cell_lower <- tolower(cell)
+  case_when(
+    str_detect(cell_lower, "huvec") ~ "Endothelial",
+    str_detect(cell_lower, "granulocyte|promyelocyte|monocyte|macrophage|jurkat|t cells") ~ "Immune cells",
+    str_detect(cell_lower, "hek293") ~ "Epithelial",
+    str_detect(cell_lower, "hct116") ~ "Epithelial",
+    TRUE ~ "Other"
+  )
+}
+
+# 测试分类
+samples.vali$cell_type = sapply(samples.vali$cell, cell_classify)
+```
+
+
+## correlation between scores
+```{r}
+# 提取score列
+score_cols <- grep("[A-Za-z\\.]+score",names(samples.vali))
+score_data <- samples.vali[, score_cols]
+
+# 计算相关矩阵和p值矩阵（Pearson相关）
+cor_mat <- cor(score_data, use = "pairwise.complete.obs", method = "pearson")
+
+# 计算p值矩阵
+cor_p_mat <- matrix(NA, nrow = length(score_cols), ncol = length(score_cols))
+colnames(cor_p_mat) <- rownames(cor_p_mat) <- score_cols
+
+for (i in 1:length(score_cols)) {
+  for (j in 1:length(score_cols)) {
+    test <- cor.test(score_data[[i]], score_data[[j]], method = "pearson")
+    cor_p_mat[i, j] <- test$p.value
+  }
+}
+
+# 绘制相关系数热图
+ggcorrplot(cor_mat, 
+           method = "circle",          # 圆形图标
+           type = "lower",            # 只显示下三角
+           p.mat = cor_p_mat,         # 显著性p值矩阵
+           sig.level = 0.05,          # 显著性阈值
+           insig = "blank",           # 不显著的留空
+           lab = TRUE,                # 显示相关系数数字
+           lab_size = 4,
+           colors = c("blue", "white", "red"),
+           title = "Correlation matrix of signature scores",
+           legend.title = "Correlation")
+
+```
+##color
+```{r}
+group <- as.factor(samples.vali$group)
+group.col <- group
+levels(group)
+levels(group.col) <- palettetown::pokepal(pokemon = 137, spread = nlevels(group))# mod non res
+```
+
+## compare to hallmark
+```{r}
+# tnfscore vs group
+p1 <- ggplot(samples.vali, aes(x = group, y = tnfscore, fill = group)) +
+  geom_boxplot(alpha = 0.7) +
+  geom_jitter(width = 0.2) +
+  labs(title = "TNF Score by Treatment Group", y = "tnfscore") +
+  theme_minimal()
+
+# TNFhallmarkscore vs group
+p2 <- ggplot(samples.vali, aes(x = group, y = TNFhallmarkscore, fill = group)) +
+  geom_boxplot(alpha = 0.7) +
+  geom_jitter(width = 0.2) +
+  labs(title = "TNF Hallmark Score by Treatment Group", y = "TNFhallmarkscore") +
+  theme_minimal()
+
+p1; p2
+
+```
+
+```{r}
+samples.vali.2group <- samples.vali  %>%
+  filter(group %in% c("control", "treat"))
+  
+# t-test for tnfscore
+t_tnf <- t.test(tnfscore ~ group, data = samples.vali.2group )
+t_hallmark <- t.test(TNFhallmarkscore ~ group, data = samples.vali.2group )
+
+t_tnf$p.value       # p-value for tnfscore
+t_hallmark$p.value  # p-value for TNFhallmarkscore
+```
+
+```{r}
+library(pROC)
+
+# 制作二分类变量
+samples.vali.2group $group_binary <- ifelse(samples.vali.2group$group == "treat", 1, 0)
+
+roc_tnf <- roc(samples.vali.2group$group_binary, samples.vali.2group$tnfscore)
+roc_hallmark <- roc(samples.vali.2group$group_binary, samples.vali.2group$TNFhallmarkscore)
+
+auc(roc_tnf)
+auc(roc_hallmark)
+
+# 可视化
+plot(roc_tnf, col = "red", print.auc = TRUE, main = "TNF Score vs TNF Hallmark")
+plot(roc_hallmark, col = "blue", add = TRUE, print.auc = TRUE, print.auc.y = 0.4)
+legend("bottomright", legend = c("tnfscore", "TNFhallmark"), col = c("red", "blue"), lwd = 2)
+
+```
+
+
+## Cross plot
+```{r}
+ggplot(samples.vali, aes(x = hypoxia.score, y = tnfscore, color = group)) +
+  geom_point(size = 3, alpha = 0.8) +
+  theme_minimal(base_size = 14) +
+  labs(
+    x = "Hypoxia Signature Score",
+    y = "TNF Signature Score",
+    color = "Group",
+    title = "Hypoxia vs TNF Signature Scores by Group"
+  ) +
+  theme(
+    panel.grid = element_blank(),
+    legend.position = "right"
+  )
+
+samples.vali$Project<-factor(samples.vali$Project)
+  
+ggplot(samples.vali, aes(x = hypoxia.score, y = tnfscore, color = Project)) +
+  geom_point(size = 3, alpha = 0.8) +
+  theme_minimal(base_size = 14) +
+  labs(
+    x = "Hypoxia Signature Score",
+    y = "TNF Signature Score",
+    title = "Hypoxia vs TNF Signature Scores by Study"
+  ) +
+  theme(
+    panel.grid = element_blank(),
+    legend.position = "right"
+  )
+
+ggplot(samples.vali, aes(x = hypoxia.score, y = tnfscore, color = cell)) +
+  geom_point(size = 3, alpha = 0.8) +
+  theme_minimal(base_size = 14) +
+  labs(
+    x = "Hypoxia Signature Score",
+    y = "TNF Signature Score",
+    title = "Hypoxia vs TNF Signature Scores by Cell Type"
+  ) +
+  theme(
+    panel.grid = element_blank(),
+    legend.position = "right"
+  )
+
+ggplot(samples.vali, aes(x = hypoxia.score, y = tnfscore, color = cell_type)) +
+  geom_point(size = 3, alpha = 0.8) +
+  theme_minimal(base_size = 14) +
+  labs(
+    x = "Hypoxia Signature Score",
+    y = "TNF Signature Score",
+    title = "Hypoxia vs TNF Signature Scores by Cell Type"
+  ) +
+  theme(
+    panel.grid = element_blank(),
+    legend.position = "right"
+  )
+
+ggplot(samples.vali, aes(x = hypoxia.score, y = tnfscore, color = time_h)) +
+  geom_point(size = 3, alpha = 0.8) +
+  theme_minimal(base_size = 14) +
+  labs(
+    x = "Hypoxia Signature Score",
+    y = "TNF Signature Score",
+    title = "Hypoxia vs TNF Signature Scores by Time"
+  ) +
+  theme(
+    panel.grid = element_blank(),
+    legend.position = "right"
+  )
+
+cor.test(samples.vali$tnfscore,samples.vali$hypoxia.score) #correlation test
+```
+
+
+## Box plot - study
+```{r}
+ggplot(samples.vali, aes(x = time_h, y = tnfscore, fill = group)) +
+  #geom_boxplot(alpha = 0.7) +
+  geom_jitter(width = 0.2, shape = 21, color = "black") +
+  facet_wrap(~ cell) +
+  labs(title = "TNF Score Across Time Points and Cell Lines",
+       x = "Time Point", y = "TNF Score") +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+```
+
+## line plot
+```{r}
+# 确保 time 列是有序因子（如 t0 < t1 < t2）
+samples.vali$time_h1 <- factor(samples.vali$time_h)
+
+ggplot(samples.vali, aes(x = time_h1, y = tnfscore, group = cell, color = cell)) +
+  stat_summary(fun = mean, geom = "line", size = 1.2) +
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.2) +
+  labs(title = "Mean TNF Score Over Time by Cell Line",
+       x = "Time", y = "TNF Score") +
+  theme_minimal()
+```
+
+## jitter - cell type
+```{r}
+ggplot(samples.vali, aes(x = time_h, y = tnfscore, color = cell_type)) +
+  geom_jitter(width = 0.25, alpha = 0.8, size = 2) +
+  facet_wrap(~ cell_type) +
+  theme_minimal() +
+  labs(title = "TNF Score Across Time and Cell Types",
+       x = "Time", y = "TNF Score")
+
+```
