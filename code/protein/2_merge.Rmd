@@ -14,20 +14,15 @@ knitr::opts_chunk$set(cache = TRUE, warnings=FALSE, echo=FALSE)
 ```
 # Load data
 ```{r}
-#protein parameter
-ff<-"W:/2022Meta/Figure/integration"#figures
-tf<-"W:/2022Meta/Table/integration"#tables
-ptf<-"W:/2022Meta/Table/protein"#tables
-wd<-"W:/2022Meta/Data/protein/3"
-# ff<-"/home/users/allstaff/zhang.yim/2022Meta/Figure/integration"#figures
-# wd<-"/home/users/allstaff/zhang.yim/2022Meta/Data/protein/3"
-# wd1<-"/home/users/allstaff/zhang.yim/2022Meta/Data/RNA"
-# ptf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/protein"#tables
-# tf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/integration"#tables
-# tf1<-"/home/users/allstaff/zhang.yim/2022Meta/Table/RNA"#
-# wd<-"/Users/yumi/Downloads/protein/3"
-# tf<-paste0(wd,"/Table")
-# ff<-paste0(wd,"/Figure")
+Projectno=3
+path="W:/2022Meta"
+path="/home/users/allstaff/zhang.yim/2022Meta"
+
+wd<-paste0(path,"/Data/protein/",Projectno)
+ff<-paste0(path,"/Figure/integration")#figures
+tf<-paste0(path,"/Table/integration")#tables
+ptf<-paste0(path,"/Table/protein")
+
 dir.create(ff,showWarnings = F)
 dir.create(tf,showWarnings = F)
 project.pro<-c(3:8)
@@ -40,9 +35,10 @@ project2<-c(1,3,9) #those with 2 time points
 project<-c(project1,project2)
 short<-paste("Project",c("1-t1",2,"3-t1",4,5,6,"1-t2",7),sep="")
 long<-paste("Project",c(8,"9-t1","3-t2",10,11,"9-t2"),sep="")
-ff1<-"W:/2022Meta/Figure/RNA"#figures
-tf1<-"W:/2022Meta/Table/RNA"#tables
-wd1<-"W:/2022Meta/Data/RNA"
+
+wd1<-paste0(path,"/Data/RNA")
+ff1<-paste0(path,"/Figure/RNA")#figures
+tf1<-paste0(path,"/Table/RNA")#tables
 omics<-c(rep("Protein",length(project.pro)),rep("RNA",length(c(project,project2))))
 
 library(Rsubread)
@@ -488,7 +484,7 @@ if(output=="T"){graph2ppt(file=paste0(ff,"/2_Upset.pptx"),width=7,height=5)}
 ## Correlation
 ### sample wise correlation
 ```{r,warning=F}
-load(paste0(tf1,"/3signature.RData"))
+load(paste0(path,"/signature/3signature.RData"))
 fcmerge<-merge(fctab,fctab2,by="gene")
 fcmerge<-fcmerge[,-c(grep("mean|uniprot",names(fcmerge)))]
 a<-as.matrix(fcmerge[,-1])

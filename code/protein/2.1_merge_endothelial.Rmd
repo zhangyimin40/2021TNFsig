@@ -44,17 +44,20 @@ library(cluster)
 library(factoextra)
 ```
 
-#load data
+# Load data
 ```{r}
 fctab2<-read.csv(paste0(tf,"/../RNA/1_logFCall.csv"))[,-1] #RNA
+names(fctab2)[1]<-"gene"
+
 fctab<-read.csv(paste0(tf,"/../protein/1_logFCall.csv"))[,c(2,5)] #protein
+
 fctab2<-fctab2[,grep("gene|Project6|Project7",names(fctab2))]
 a<-bitr(fctab$uniprot, fromType="UNIPROT", toType="SYMBOL", OrgDb="org.Hs.eg.db")
 fctab$gene<-a$SYMBOL[match(fctab$uniprot,a$UNIPROT)]
 expall<-read.csv(paste0(tf,"/4_RNA+protein_expall.csv"))[,-1]
 ```
 
-## Clustering
+# Clustering
 ### Cluster samples - NMF
 ```{r eval=FALSE, include=FALSE}
 #define function
@@ -300,7 +303,7 @@ data<-m1
 data[is.na(data)]<-0
 ```
 
-## Correlation
+# Correlation
 ### sample-wise
 ```{r,eval=T}
 library(preprocessCore)
@@ -309,7 +312,7 @@ expall.endo<-expall[,grep("gene|[_]5",names(expall))]
 fcmerge<-expall.endo
 a<-as.matrix(fcmerge[,-1])
 rownames(a)<-fcmerge$gene
-chart.Correlation(a, histogram=TRUE, pch=19,na.action = na.omit)
+#chart.Correlation(a, histogram=TRUE, pch=19,na.action = na.omit)
 #if(output=="T"){graph2pdf(file=paste0(ff,"/2.1_corplot_endo.pdf"),width=8,height=6)}
 ```
 
@@ -319,6 +322,7 @@ a<-grep("Pro",names(fcmerge))
 b<-grep("RNA",names(fcmerge))
 core<-c()
 fcmerge$nexp<-NA
+
 for(i in 1:nrow(fcmerge)){
   x<-fcmerge[i,]
   c<-x[a] #pro
@@ -340,12 +344,16 @@ for(i in 1:nrow(fcmerge)){
   z<-cor(c,d,use = "na.or.complete")
   core<-append(core,z)
 }
+
 fcmerge$corr<-core #1181 for 4+,311 for 5+
 table(fcmerge$nexp)
 ```
+
+
 ```{r}
 fcmerge1<-subset(fcmerge,nexp>4)
 m<-median(fcmerge1$corr)
+
 ggplot(fcmerge1,aes(x=corr))+
   geom_histogram( position="identity",alpha=0.5,fill=c("#56B4E9"))+
   geom_vline(aes(xintercept=m),linewidth=1.2,linetype="dashed",color="#F89088")+
@@ -357,9 +365,22 @@ ggplot(fcmerge1,aes(x=corr))+
 
 # logFC
 ```{r}
-fcmerge<-merge(fctab,fctab2,by="gene")
-fcmerge<-fcmerge[,-c(grep("mean|uniprot",names(fcmerge)))]
+#合并蛋白质数据中的重复。平均值
+fctab_nodup<- fctab %>%
+  group_by(gene) %>% 
+  summarise(across(where(is.numeric), mean, na.rm = TRUE))
+
+fctab_nodup$S5[fctab_nodup$S5=="NaN"]<-NA
+```
+
+
+```{r}
+# mean of rna expressions s6, s7
+fcmerge<-merge(fctab_nodup,fctab2,by="gene")
+#fcmerge<-fcmerge[,-c(grep("mean|uniprot",names(fcmerge)))]
 fcmerge$rna<-rowMeans(fcmerge[,c(3:4)],na.rm=T)
+fcmerge$rna[fcmerge$rna=="NaN"]<-NA
+
 a<-bitr(fcmerge$gene,fromType="SYMBOL", toType="ENTREZID", OrgDb="org.Hs.eg.db")
 fcmerge$EntrezID<-a$ENTREZID[match(fcmerge$gene,a$SYMBOL)]
 a<-as.matrix(fcmerge[,-1])
@@ -369,6 +390,7 @@ rownames(a)<-fcmerge$gene
 ## Correlation
 ```{r}
 load(paste0(tf,"/../RNA/3signature.RData"))
+load(paste0(tf,"/../../signature/3signature_1.RData"))
 names(pr)
 #RNA key gene sets
 key1<-c("TNFAIP3", "NFKBIA", "NFKB2", "BIRC3", "NFKBIE", "CD83" )
@@ -382,37 +404,78 @@ a<-fcplot[,grep("gene|S5",names(fcplot))]
 b<-fcplot[,grep("gene|rna",names(fcplot))]
 fcplot<-merge(a,b,by="gene")
 names(fcplot)<-c("Gene","logFC_protein","logFC_RNA")
+
 fcplot$DEsig<-"F"
-fcplot$DEsig[which(fcplot$Gene%in%pr$DEG)]<-"T"
+fcplot$DEsig[which(fcplot$Gene%in%pr2$combine)]<-"T"
 fcplot$PRsig<-"F"
 fcplot$PRsig[which(fcplot$Gene%in%unlist(list(pr$PRup,pr$PRdown)))]<-"T"
-if(output=="T"){write.csv(fcplot,file=paste0(tf,"/2.1_endologFC.csv"))}
 
+fcplot$quadrant<-""
+fcplot$quadrant[which(fcplot$logFC_protein>0&fcplot$logFC_RNA>0)]<-1
+fcplot$quadrant[which(fcplot$logFC_protein>0&fcplot$logFC_RNA<0)]<-2
+fcplot$quadrant[which(fcplot$logFC_protein>0&fcplot$logFC_RNA<0)]<-3
+fcplot$quadrant[which(fcplot$logFC_protein<0&fcplot$logFC_RNA>0)]<-4
+
+DEfreq<-read.csv(paste0(tf,"/../RNA/2_Defreq.csv"))[,-c(1,2)]
+names(DEfreq)[3]<-"Gene"
+fcplot_de<-merge(fcplot,DEfreq,by="Gene")
+
+#logfc超过2的基因名 15个 endothelial signatures
+fcplot$Omics_sig<-""
+fcplot$Omics_sig[which(fcplot$logFC_protein>2&fcplot$logFC_RNA>2)]<-"Y"
+s<-unique(fcplot$Gene[which(fcplot$logFC_protein>2&fcplot$logFC_RNA>2)])
+s
+length(s)
+
+#if(output=="T"){write.csv(fcplot_de,file=paste0(tf,"/2.1_endologFC.csv"))}
+```
+
+
+```{r}
+# cor(fcmerge$S5,fcmerge$Project6, use = "pairwise.complete.obs")
+# cor(fcmerge$S5,fcmerge$Project7, use = "pairwise.complete.obs")
+
+cat("Correlation coefficient:\n")
 a<-fcplot[complete.cases(2:3),]
-cor.test(a[,2],a[,3])
-b<-subset(a,Gene%in%pr$DEG)
-cor.test(b[,2],b[,3])
+cat("All genes-",cor.test(a[,2],a[,3])$estimate)
+
+b<-subset(a,Gene%in%pr2$combine)
+cat("\nCombined signature-",cor.test(b[,2],b[,3])$estimate)
+
+c<-subset(a,Gene%in%pr2$Fisher10)
+cat("\nFisher sig 10-",cor.test(b[,2],b[,3])$estimate)
+
+c<-subset(a,Gene%in%pr2$DE6)
+cat("\nDE sig 14 (6 genes)-",cor.test(b[,2],b[,3])$estimate)
 p.1<-cor.test(b[,2],b[,3])$estimate
+
 b<-subset(a,Gene%in%unlist(list(pr$PRup,pr$PRdown)))
-cor.test(b[,2],b[,3])
+cat("\nPR sig 390-",cor.test(b[,2],b[,3])$estimate)
 p.2<-cor.test(b[,2],b[,3])$estimate
+
 # b<-subset(a,Gene%in%key2)
 # cor.test(b[,2],b[,3])
-ggplot(fcplot,aes(x=logFC_RNA,y=logFC_protein,color=DEsig))+
+```
+
+### plot
+```{r}
+fcplot.c<-fcplot[complete.cases(fcplot),]
+ggplot(fcplot.c,aes(x=logFC_RNA,y=logFC_protein,color=DEsig))+
   geom_point()+
   scale_color_manual(values=c("black", "red"))+
   theme_minimal()+
   geom_vline(aes(xintercept = 0))+
   geom_hline(aes(yintercept = 0))+
-  geom_hline(yintercept=c(0.2,-0.2,1),linetype="dashed", color = "red")+
-  geom_vline(xintercept =c(0.2,-0.2,1),linetype="dashed", color = "red")+
+  geom_hline(yintercept=c(0.2,-0.2,2),linetype="dashed", color = "red")+
+  geom_vline(xintercept =c(0.2,-0.2,2),linetype="dashed", color = "red")+
   labs(title="Correlation of RNA and Protein Log2FC in endothelial cells
-")+
+",color="TNFsig")+
   geom_smooth(method=lm, color="red",se=FALSE)
-if(output=="T"){graph2ppt(width=4.5,height=4,file=paste0(ff,"/2.1_crossplot.pptx"))}
+
+if(output=="T"){graph2ppt(width=4.5,height=4,file=paste0(ff,"/2.1_crossplot1.pptx"))}
 ```
 
-
+### r values
 ```{r}
 # P value
 #random select genes - DEG length
@@ -422,6 +485,12 @@ fcplot<-fcmerge
 cor.test(fcplot[,3],fcplot[,4])$estimate #0.8088348 
 cor.test(fcplot[,2],fcplot[,3])$estimate #0.6522262
 cor.test(fcplot[,2],fcplot[,4])$estimate #0.709446
+
+fcplot1<-subset(fcplot,gene%in%pr2$combine)
+cor.test(fcplot1[,3],fcplot1[,4])$estimate #0.8088348 
+cor.test(fcplot1[,2],fcplot1[,3])$estimate #0.6522262
+cor.test(fcplot1[,2],fcplot1[,4])$estimate #0.709446
+
 for(i in 1:10000){
   s<-sample(1:nrow(fcplot),length(pr[[4]]))
   cor1<-append(cor1,cor.test(fcplot[s,2],fcplot[s,3])$estimate)#0.8471908 
@@ -437,7 +506,7 @@ s<-grep("TNFAIP3|NFKBIA|NFKB2|BIRC3|NFKBIE|CD83",fcplot$gene)
 ```
 
 
-## signatures in quadrants
+## quadrants
 ```{r}
 threshold<-0.2
 x<-fcmerge[which(fcmerge$S5>1&fcmerge$rna>1),]
@@ -462,21 +531,24 @@ kegg4<-data.frame(enrichKEGG(set4$EntrezID, organism="hsa", pvalueCutoff=0.05, p
 ```
 
 ```{r,eval=F}
-kegg_all<-kegg1
-kegg_all$Pathway<-kegg1$Description
-kegg_all$Gene_ratio<-kegg1$GeneRatio
-kegg_all$P<-kegg1$p.adjust
+kegg_all<-kegg2
+kegg_all$Pathway<-kegg_all$Description
+kegg_all$Gene_ratio<-kegg_all$GeneRatio
+kegg_all$P<-kegg_all$p.adjust
 kegg_all<-arrange(kegg_all,P)
 kegg_all$Pathway<-factor(kegg_all$Pathway,levels=unique(kegg_all$Pathway))
 gotab<-kegg_all
-gotab$P<-rowMin(as.matrix(gotab[,5:6]))
 gotab$logP<- -log10(gotab$P)
+gotab<-gotab[1:min(20,nrow(gotab)),]
+
 ggplot(gotab,aes(y=logP,x=Pathway))+
   geom_bar(stat="identity",fill="coral1")+
   ylab("-logP")+
   scale_fill_manual(values=  "coral1")+
   coord_flip()+
   theme_classic()
+#if(output=="T"){graph2ppt(width=5,height=4,file=paste0(ff,"/2.1_kegg_quadrant1.pptx"))}
+if(output=="T"){graph2ppt(width=3.2,height=2.8,file=paste0(ff,"/2.1_kegg_quadrant2.pptx"))}
 ```
 
 # DE genes
@@ -570,8 +642,10 @@ setwd(ff)
 # rownames(b)<-deg$EntrezID[match(a,deg$gene)]
 b<-as.matrix(fcmerge[,2:4])
 rownames(b)<-deg$EntrezID[match(fcmerge$gene,deg$gene)]
+
 pathview(gene.data = b[,1:3], pathway.id = "04210", species = "hsa", out.suffix = "Apoptosis",kegg.dir=paste0(ff,"/KEGG"))
 rownames(b)<-deg$EntrezID[match(fcmerge$gene,deg$gene)]
+
 pathview(gene.data = b[,1:3], pathway.id = "04668", species = "hsa", out.suffix = "TNF",kegg.dir=paste0(ff,"/KEGG"))
 ```
 

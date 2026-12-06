@@ -14,23 +14,21 @@ knitr::opts_chunk$set(cache = TRUE, warnings=FALSE, echo=FALSE)
 ```
 # Load data
 ```{r}
+path="W:/2022Meta"
+path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+
 #protein parameter
-ff<-"W:/2022Meta/Figure/integration"#figures
-tf<-"W:/2022Meta/Table/integration"#tables
-ptf<-"W:/2022Meta/Table/protein"#tables
-wd<-"W:/2022Meta/Data/protein/3"
-# ff<-"/home/users/allstaff/zhang.yim/2022Meta/Figure/integration"#figures
-# wd<-"/home/users/allstaff/zhang.yim/2022Meta/Data/protein/3"
-# wd1<-"/home/users/allstaff/zhang.yim/2022Meta/Data/RNA"
-# ptf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/protein"#tables
-# tf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/integration"#tables
-# tf1<-"/home/users/allstaff/zhang.yim/2022Meta/Table/RNA"#
-# wd<-"/Users/yumi/Downloads/protein/3"
-# tf<-paste0(wd,"/Table")
-# ff<-paste0(wd,"/Figure")
+wd<-paste0(path,"/Data/protein/3")
+ff<-paste0(path,"/Figure/integration")#figures
+tf<-paste0(path,"/Table/integration")#tables
+ptf<-paste0(path,"/Table/protein")
+pff<-paste0(path,"/Figure/protein")
 dir.create(ff,showWarnings = F)
 dir.create(tf,showWarnings = F)
 project.pro<-c(3:8)
+project.pro1<-c(3:7)
+project.pro2<-c(8) # 2 time points
 pnotratio<-c(3,6,8)
 output<-"F"  #T or F
 
@@ -40,12 +38,15 @@ project2<-c(1,3,9) #those with 2 time points
 project<-c(project1,project2)
 short<-paste("Project",c("1-t1",2,"3-t1",4,5,6,"1-t2",7),sep="")
 long<-paste("Project",c(8,"9-t1","3-t2",10,11,"9-t2"),sep="")
-ff1<-"W:/2022Meta/Figure/RNA"#figures
-tf1<-"W:/2022Meta/Table/RNA"#tables
-wd1<-"W:/2022Meta/Data/RNA"
+wd1<-paste0(path,"/Data/RNA")
+tf1<-paste0(path,"/Table/RNA")
+ff1<-paste0(path,"/Figure/RNA")
+
 omics<-c(rep("Protein",length(project.pro)),rep("RNA",length(c(project,project2))))
 
-library(Rsubread)
+
+
+# library(Rsubread)
 library(limma)
 library(ggplot2)
 library(palettetown)
@@ -58,7 +59,7 @@ library(clusterProfiler)
 library(export)
 library(tidyr)
 library(magrittr)
-library(NMF)
+# library(NMF)
 library(ggpubr)
 ```
  
@@ -93,6 +94,10 @@ samples$time<-as.character(samples$time)
 for (i in 1:length(time_point)) {
   samples$time[which(samples$time==time_point[i])]<-paste0("t",i-1)
 }
+```
+
+
+```{r}
 #color
 group <- as.factor(samples$project)
 group.col <- group
@@ -100,17 +105,33 @@ names(group.col) <- samples$sample
 levels(group.col) <- pokepal(pokemon = 137, spread = nlevels(group))
 time<-as.factor(samples$time)
 pokedex(137, nlevels(group))
+
+# group1- time
+group1<-as.factor(samples$t)
+group1.col<- colorRampPalette(c("gold","deepskyblue" ))(length(group1))[rank(group1)]
+cols<-group1.col
+barplot(rep(1, length(cols)), names.arg = cols, col = cols)
 ```
 
 ### MDS
+#### protein ratio
 ```{r}
 expm<-as.matrix(exptab[,-1])  
 rownames(expm)<-exptab[,1]
-plotMDS(expm,col=as.character(group.col),main="MDS of protein ratio")
 
-x<-grep("7",colnames(expm))
-plotMDS(expm[,-x],col=as.character(group.col)[-x],dim.plot = c(1:2),main="MDS of protein ratios-no S7")
-legend("topright", legend=c("S3","S4","S5","S6","S8"),
+s<-as.numeric(substr(colnames(expm),1, 1))
+s=s-2
+colnames(expm)
+colnames(expm)<-paste0(s, substr(colnames(expm), 2,10 ))
+
+plotMDS(expm,col=as.character(group.col),main="MDS of protein ratio")
+legend("topright", legend=c("S1","S2","S3","S4","S5","S6"),
+       fill=levels(group.col), cex=0.8)
+if(output=="T"){graph2ppt(width=4,height=4.5,file=paste0(ff,"/2_MDSprotein.all.pptx"))}
+
+x<-grep("5",colnames(expm))
+plotMDS(expm[,-x],col=as.character(group.col)[-x],dim.plot = c(1:2),main="MDS of protein ratios-no S5")
+legend("topright", legend=c("S1","S2","S3","S4","S6"),
        fill=levels(group.col)[-5], cex=0.8)
 if(output=="T"){graph2ppt(width=4,height=4.5,file=paste0(ff,"/2_MDSprotein.pptx"))}
 
@@ -121,6 +142,18 @@ plotMDS(expm[,-x],col=as.character(group.col)[-x],dim.plot = c(2,4),main="MDS of
 plotMDS(expm[,-x],col=as.character(group.col)[-x],dim.plot = c(3,4),main="MDS of scaled protein abundance-no S7")
 ```
 
+
+```{r}
+# color by time
+plotMDS(expm,col=as.character(group1.col),main="MDS of protein ratio-time") #蓝色代表时间长
+
+plotMDS(expm[,-x],col=as.character(group1.col)[-x],dim.plot = c(1:2),main="MDS of protein ratios-no S5-time")
+
+x1<-grep("^[56]",colnames(expm))
+plotMDS(expm[,-x1],col=as.character(group1.col)[-x1],dim.plot = c(1:2),main="MDS of protein ratios-no S5S6-time")
+```
+
+#### rank
 ```{r}
 expr<-apply(expm,2,function(x){rank(-x,na.last="keep")})
 plotMDS(expr,col=as.character(group.col),main="MDS of rank of protein ratio")
@@ -147,6 +180,7 @@ names(rnaexp)<-gsub("X","",names(rnaexp))
 
 #sample
 samples1<-read.csv(paste0(wd1,"/Sample_info.csv"),header=T)
+samples1<-samples1[,-grep("sra",names(samples1))]
 samples1$t<-samples1$time
 samples1$time<-as.factor(samples1$time)
 time_point<-levels(samples1$time)
@@ -358,6 +392,7 @@ for(x in 1:11){
   y$project<-x
   delist<-rbind(delist,y)
 }
+
 #list
 DElist <- list()
 for(i in project1){
@@ -378,7 +413,11 @@ for(i in 1:length(DElist)){
   names(a)[2]<-names(DElist)[[i]]
   if(i==1){exptab<-a}else{exptab<-merge(exptab,a,by=1,all=T)}
 }
+
 fctab2<-exptab
+
+which(duplicated(fctab2$gene)=="T") #检查重复
+
 if(output=="T"){write.csv(fctab2,paste0(ptf,"/../RNA/1_logFCall.csv"))}
 ```
 
@@ -396,10 +435,14 @@ for(i in 1:length(project.pro)){
 fctab<-exptab
 a<-bitr(fctab$uniprot, fromType="UNIPROT", toType="SYMBOL", OrgDb="org.Hs.eg.db")
 fctab$gene<-a$SYMBOL[match(fctab$uniprot,a$UNIPROT)]
+
+which(duplicated(fctab$uniprot)=="T") #检查重复
+
 if(output=="T"){write.csv(fctab,paste0(ptf,"/1_logFCall.csv"))}
 ```
 
 ## Overlap
+###FC table
 ```{r}
 fctab2<-read.csv(paste0(ptf,"/../RNA/1_logFCall.csv"))[,-1] #RNA
 fctab<-read.csv(paste0(ptf,"/1_logFCall.csv"))[,-1] #protein
@@ -409,8 +452,16 @@ fctab<-read.csv(paste0(ptf,"/1_logFCall.csv"))[,-1] #protein
 ```{r}
 plist<-list()
 for(i in 1:length(project.pro)){
-  plist[[i]]<-fctab$gene[which(is.na(fctab[,grep(as.character(project.pro[i]),names(fctab))]==F))]
+  if(project.pro[i]!=8){
+    plist[[i]]<-read.csv(paste0(ptf,"/1_logRatio",project.pro[i],".csv"))[,1]
+  }else{
+    plist[[i]]<-read.csv(paste0(ptf,"/1_exp",project.pro[i],".csv"))[,1]
+  }
+   plist[[i]] <- unique(plist[[i]])
 }
+names(plist)<-paste0("S",project.pro)
+
+
 rlist<-list()
 for(i in 1:(ncol(fctab2)-1)){
   rlist[[i]]<-fctab2$gene[which(is.na(fctab2[,i+1]==F))]
@@ -467,6 +518,7 @@ pheatmap(overlapr,cluster_rows = F,cluster_cols = F,
          display_numbers = T,number_color = "red",
           main="Ratio of overlap of identified proteins and RNA")
 ```
+
 ```{r}
 pheatmap(overlap,cluster_rows = F,cluster_cols = F,
          annotation_col=ann_col,
@@ -492,23 +544,74 @@ upset(fromList(upset_list),
       mb.ratio=c(0.6,0.4))
 if(output=="T"){graph2ppt(file=paste0(ff,"/2_Upset.pptx"),width=7,height=5)}
 ```
+#### Venn
+```{r}
+vennlist<- plist
+# install.packages("ggVennDiagram")
+library(ggVennDiagram)
+#vennlist<-sapply(vennlist,as.factor)
+ggVennDiagram(vennlist, label_alpha = 0,label = "count") +
+  scale_fill_gradient(low = "white" , high = "#B7E4C7") +
+  theme_void()
+if(output=="T"){graph2ppt(file=paste0(pff,"/2_venn_allpro.pptx"),width=4.5,height=4)}
+```
+
 
 ## Correlation
 ### sample wise correlation
 ```{r,warning=F}
+#先运行fctable生成的部分。因为多了一个s8
 load(paste0(tf1,"/3signature.RData"))
 fcmerge<-merge(fctab,fctab2,by="gene")
 fcmerge<-fcmerge[,-c(grep("mean|uniprot",names(fcmerge)))]
 a<-as.matrix(fcmerge[,-1])
 rownames(a)<-fcmerge$gene
-# chart.Correlation(a[,6:ncol(a)], histogram=TRUE, pch=19,na.action = na.omit)
-# if(output=="T"){graph2pdf(file=paste0(ff,"/2_corplot_rna.pdf"),width=8,height=6)}
-chart.Correlation(a[rownames(a)%in%pr$DEG,], histogram=TRUE, pch=19,na.action = na.omit)
-if(output=="T"){graph2pdf(file=paste0(ff,"/2_corplot_DEG.pdf"),width=8,height=6)}
+colnames(a)[1:6]<-paste0("S",1:6)
+```
 
-chart.Correlation(a, histogram=TRUE, pch=19,na.action = na.omit,method="spearman")
+
+```{r,warning=F}
+# full plot - with S8 added and name shifted
+# chart.Correlation(a[,6:ncol(a)], histogram=TRUE, pch=19,na.action = na.omit) #only RNA
+# if(output=="T"){graph2pdf(file=paste0(ff,"/2_corplot_rna.pdf"),width=8,height=6)}
+
+chart.Correlation(a, histogram=TRUE, pch=19,na.action = na.omit)
+if(output=="T"){graph2ppt(file=paste0(ff,"/2_corplot_FC_1-6.pptx"),width=7,height=5.25)}
+#if(output=="T"){graph2pdf(file=paste0(ff,"/2_corplot_FC_1-6.pdf"),width=7,height=5.25)}
+
+# chart.Correlation(a[rownames(a)%in%pr$DEG,], histogram=TRUE, pch=19,na.action = na.omit)
+
+# chart.Correlation(a, histogram=TRUE, pch=19,na.action = na.omit,method="spearman")
 #if(output=="T"){graph2pdf(file=paste0(ff,"/2_corplot_sp.pdf"),width=8,height=6)}
 ```
+#### correlation values
+```{r}
+block_a <- a[, 1:length(project.pro)]
+block_b <- a[, (length(project.pro)+1):ncol(a)]
+
+c<-cor(block_a, use = "pairwise.complete.obs")
+mean_cor <- mean(c[lower.tri(c)], na.rm = TRUE)
+print(paste0("Mean corrlation coefficient in protein: ",mean_cor))
+
+c<-cor(block_b, use = "pairwise.complete.obs")
+mean_cor <- mean(c[lower.tri(c)], na.rm = TRUE)
+print(paste0("Mean corrlation coefficient in RNA: ",mean_cor))
+
+# 计算两块之间的相关系数矩阵
+c<- cor(block_a, block_b, use = "pairwise.complete.obs")
+# 计算所有相关系数的平均值，忽略 NA
+mean_cor <- mean(c, na.rm = TRUE)
+print(paste0("Mean corrlation coefficient in 2omics: ",mean_cor))
+
+mean_cor_per_col <- numeric(ncol(block_a))
+for (i in 1:ncol(block_a)) {
+  cor_vec <- cor(block_a[, i], block_b, use = "pairwise.complete.obs")
+  mean_cor_per_col[i] <- mean(cor_vec, na.rm = TRUE)
+}
+cat("Mean corrlation coefficient in 2omics-each proteomics\n",
+    paste(colnames(block_a), round(mean_cor_per_col, 3), sep = ": ", collapse = " | "))
+```
+
 
 ```{r}
 x<-as.matrix(fcmerge[,-1]) %>% 
@@ -521,7 +624,7 @@ plotMDS(x[,1:11],main="MDS of protein+RNA logFC")
 ### genewise correlation
 ```{r}
 a<-grep("S",names(fcmerge))
-b<-grep("RNA",names(fcmerge))
+b<-grep("RNA|Project",names(fcmerge))
 core<-c()
 fcmerge$nexp<-NA
 for(i in 1:nrow(fcmerge)){
@@ -551,6 +654,7 @@ if(output=="T"){write.csv(fcmerge,paste0(ptf,"/4_RNA+protein_logFC.csv"))}
 ```
 
 ```{r}
+fcmerge
 fcmerge1<-subset(fcmerge,nexp>4)
 m<-median(fcmerge1$corr)
 ggplot(fcmerge1,aes(x=corr))+
@@ -632,24 +736,30 @@ ggplot(fcplot,aes(x=logFC.RNA,y=logFC.protein))+
 
 
 #### endothelial
+
+##### 1rna+1protein= 2 studies
 ```{r,eval=F}
-load(paste0(tf1,"/3signature.RData"))
+load(paste0(wd,"/../../../signature/3signature_1.RData"))
 
 #endothelial S6,7 in rna,S5 in pro
 a<-fctab[,grep("gene|S5",names(fctab))]
 b<-fctab2[,grep("gene|Project7",names(fctab2))]
+
 fcplot<-merge(a,b,by="gene")
 names(fcplot)<-c("Gene","logFC.protein","logFC.RNA7")
+
 fcplot$DEsig<-"F"
-fcplot$DEsig[which(fcplot$Gene%in%pr$DEG)]<-"T"
+fcplot$DEsig[which(fcplot$Gene%in%pr2$combine)]<-"T"
 fcplot$PRsig<-"F"
 fcplot$PRsig[which(fcplot$Gene%in%unlist(list(pr$PRup,pr$PRdown)))]<-"T"
+
 a<-fcplot[complete.cases(2:3),]
-cor.test(a[,2],a[,3])
-b<-subset(a,Gene%in%pr$DEG)
-cor.test(b[,2],b[,3])
+cor.test(a[,2],a[,3]) #0.6868853 
+b<-subset(a,Gene%in%pr2$combine)
+cor.test(b[,2],b[,3]) #0.9774388 
 b<-subset(a,Gene%in%unlist(list(pr$PRup,pr$PRdown)))
-cor.test(b[,2],b[,3])
+cor.test(b[,2],b[,3]) #0.7800557 
+
 ggplot(fcplot,aes(x=logFC.RNA7,y=logFC.protein,color=DEsig))+
   geom_point()+
   scale_color_manual(values=c("black", "red"))+
@@ -821,26 +931,340 @@ fctab2<-exptab
 if(output=="T"){write.csv(fctab2,paste0(ptf,"/../RNA/1_",vname,"all.csv"))}
 ```
 
-## protein table
+## Protein table --P
+This script is designed to:
+Extract a specific statistical value (e.g., adj.P.Val or t) from multiple differential expression result files.
+Merge the selected values across all projects based on Uniprot ID.
+Convert Uniprot IDs to gene symbols using the org.Hs.eg.db database.
+Optionally, output the combined table as a CSV file.
+
 ```{r,eval=F}
-v="adj.P.Val"
-vname="limmaP"
-# v="^t$"
-# vname="t"
-exp<-list()
-exptab<-read.csv(paste0(ptf,"/2_DEgenelist_all",project.pro[1],".csv"))
-exptab<-data.frame(uniprot=exptab$uniprot,S3=exptab[,grep(v,names(exptab))])
-for(i in 1:length(project.pro)){
-  exp[[i]]<-read.csv(paste0(ptf,"/2_DEgenelist_all",project.pro[i],".csv"))
-  exp[[i]]<-data.frame(uniprot= exp[[i]][,grep("uniprot|protein_name",names(exp[[i]]))],P= exp[[i]]$adj.P.Val)
-  names(exp[[i]])[2]<-paste0("S",project.pro[i])
-  if(i>1){exptab<-merge(exptab,exp[[i]],by=1,all=T)}
+# ---- Parameters ----
+v <- "adj.P.Val"       # Target column (e.g. adjusted p-value)
+vname <- "limmaP"      # Abbreviation for output file
+# v <- "^t$"           # Alternative option
+# vname <- "t"
+
+exp <- list()          # Store data from each project
+
+# ---- Load first project and initialize merged table ----
+exptab <- read.csv(paste0(ptf, "/1_DEgenelist_all", project.pro[1], ".csv"))
+exptab <- data.frame(
+  uniprot = exptab$uniprot,
+  S3 = exptab[, grep(v, names(exptab))]
+)
+names(exptab)[2]=project.pro[1]
+
+# ---- Loop through project.pro ----
+for (i in 1:length(project.pro1)) {
+  print(i)
+  df <- read.csv(paste0(ptf, "/1_DEgenelist_all", project.pro1[i], ".csv"))
+  if (nrow(df) < 1) next
+  
+  exp[[i]] <- data.frame(
+    uniprot = df[, grep("uniprot|protein_name", names(df))],
+    P = df[[v]]
+  )
+  names(exp[[i]])[2] <- paste0("S", project.pro1[i])
+  
+  if (i > 1) {
+    exptab <- merge(exptab, exp[[i]], by = "uniprot", all = TRUE)
+  }
 }
-fctab<-exptab
-a<-bitr(fctab$uniprot, fromType="UNIPROT", toType="SYMBOL", OrgDb="org.Hs.eg.db")
-fctab$gene<-a$SYMBOL[match(fctab$uniprot,a$UNIPROT)]
-if(output=="T"){write.csv(fctab,paste0(ptf,"/1_",vname,"all.csv"))}
+
+# ---- Loop through project.pro2 with subsets ----
+for (j in 1:length(project.pro2)) {
+  print(j)
+  i <- 2 * j + length(exp) - 1
+  a <- read.csv(paste0(ptf, "/1_DEgenelist_all", project.pro2[j], ".csv"))
+  if (nrow(a) < 1) next
+  
+  exp[[i]] <- subset(a, Comparison == "t1vst0")
+  exp[[i+1]] <- subset(a, Comparison == "t2vst0")
+  
+  exp[[i]] <- data.frame(
+    uniprot = exp[[i]][, grep("uniprot|protein_name", names(exp[[i]]))],
+    P = exp[[i]][[v]]
+  )
+  exp[[i+1]] <- data.frame(
+    uniprot = exp[[i+1]][, grep("uniprot|protein_name", names(exp[[i+1]]))],
+    P = exp[[i+1]][[v]]
+  )
+  
+  names(exp[[i]])[2] <- paste0("S", project.pro2[j], "-t1")
+  names(exp[[i+1]])[2] <- paste0("S", project.pro2[j], "-t2")
+  
+  exptab <- merge(exptab, exp[[i]], by = "uniprot", all = TRUE)
+  exptab <- merge(exptab, exp[[i+1]], by = "uniprot", all = TRUE)
+}
+
+# ---- Uniprot to Gene Symbol conversion ----
+library(clusterProfiler)
+library(org.Hs.eg.db)
+
+fctab <- exptab
+a <- bitr(fctab$uniprot, fromType = "UNIPROT", toType = "SYMBOL", OrgDb = org.Hs.eg.db)
+fctab$gene <- a$SYMBOL[match(fctab$uniprot, a$UNIPROT)]
+
+# ---- Optional save ----
+if (output == "T") {
+  write.csv(fctab, paste0(ptf, "/1_", vname, "all.csv"), row.names = FALSE)
+}
 ```
+
+### up and down table
+```{r,eval=F}
+# ---- Parameters ----
+v <- "adj.P.Val"       # P值列
+vname <- "limmaP"      # 输出文件名缩写
+
+# 读取degenelist文件的t列，用于拆分上调和下调
+t_col <- "t"
+
+# ---- 初始化 ----
+exp_up <- list()
+exp_down <- list()
+
+# 读取第一个项目作为基准，初始化上调和下调表
+df_first <- read.csv(paste0(ptf, "/1_DEgenelist_all", project.pro1[1], ".csv"))
+
+exptab_up <- data.frame(
+  uniprot = df_first$uniprot,
+  S1 = ifelse(df_first[[t_col]] > 0, df_first[[v]], NA)
+)
+exptab_down <- data.frame(
+  uniprot = df_first$uniprot,
+  S1 = ifelse(df_first[[t_col]] < 0, df_first[[v]], NA)
+)
+
+# ---- 处理 project.pro1 ----
+for (i in 1:length(project.pro1)) {
+  df <- read.csv(paste0(ptf, "/1_DEgenelist_all", project.pro1[i], ".csv"))
+  if (nrow(df) < 1) next
+  
+  # 上调基因的p值
+  exp_up[[i]] <- data.frame(
+    uniprot = df[, grep("uniprot|protein_name", names(df))],
+    P = ifelse(df[[t_col]] > 0, df[[v]], NA)
+  )
+  names(exp_up[[i]])[2] <- paste0("S", project.pro1[i])
+  
+  # 下调基因的p值
+  exp_down[[i]] <- data.frame(
+    uniprot = df[, grep("uniprot|protein_name", names(df))],
+    P = ifelse(df[[t_col]] < 0, df[[v]], NA)
+  )
+  names(exp_down[[i]])[2] <- paste0("S", project.pro1[i])
+  
+  # 合并
+  if (i > 1) {
+    exptab_up <- merge(exptab_up, exp_up[[i]], by = "uniprot", all = TRUE)
+    exptab_down <- merge(exptab_down, exp_down[[i]], by = "uniprot", all = TRUE)
+  }
+}
+
+# ---- 处理 project.pro2 ----
+for (j in 1:length(project.pro2)) {
+  a <- read.csv(paste0(ptf, "/1_DEgenelist_all", project.pro2[j], ".csv"))
+  if (nrow(a) < 1) next
+  
+  subset_t1 <- subset(a, Comparison == "t1vst0")
+  subset_t2 <- subset(a, Comparison == "t2vst0")
+  
+  # 上调
+  exp_up_t1 <- data.frame(
+    uniprot = subset_t1[, grep("uniprot|protein_name", names(subset_t1))],
+    P = ifelse(subset_t1[[t_col]] > 0, subset_t1[[v]], NA)
+  )
+  exp_up_t2 <- data.frame(
+    uniprot = subset_t2[, grep("uniprot|protein_name", names(subset_t2))],
+    P = ifelse(subset_t2[[t_col]] > 0, subset_t2[[v]], NA)
+  )
+  names(exp_up_t1)[2] <- paste0("S", project.pro2[j], "-t1")
+  names(exp_up_t2)[2] <- paste0("S", project.pro2[j], "-t2")
+  
+  # 下调
+  exp_down_t1 <- data.frame(
+    uniprot = subset_t1[, grep("uniprot|protein_name", names(subset_t1))],
+    P = ifelse(subset_t1[[t_col]] < 0, subset_t1[[v]], NA)
+  )
+  exp_down_t2 <- data.frame(
+    uniprot = subset_t2[, grep("uniprot|protein_name", names(subset_t2))],
+    P = ifelse(subset_t2[[t_col]] < 0, subset_t2[[v]], NA)
+  )
+  names(exp_down_t1)[2] <- paste0("S", project.pro2[j], "-t1")
+  names(exp_down_t2)[2] <- paste0("S", project.pro2[j], "-t2")
+  
+  # 合并
+  exptab_up <- merge(exptab_up, exp_up_t1, by = "uniprot", all = TRUE)
+  exptab_up <- merge(exptab_up, exp_up_t2, by = "uniprot", all = TRUE)
+  
+  exptab_down <- merge(exptab_down, exp_down_t1, by = "uniprot", all = TRUE)
+  exptab_down <- merge(exptab_down, exp_down_t2, by = "uniprot", all = TRUE)
+}
+
+# ---- 转换 Uniprot 到 Gene Symbol ----
+library(clusterProfiler)
+library(org.Hs.eg.db)
+
+convert_uniprot <- function(tab) {
+  a <- bitr(tab$uniprot, fromType = "UNIPROT", toType = "SYMBOL", OrgDb = org.Hs.eg.db)
+  tab$gene <- a$SYMBOL[match(tab$uniprot, a$UNIPROT)]
+  return(tab)
+}
+
+fctab_up <- convert_uniprot(exptab_up)
+fctab_down <- convert_uniprot(exptab_down)
+
+# ---- 输出 ----
+if (output == "T") {
+  write.csv(fctab_up, paste0(ptf, "/1_", vname, "_upregulated.csv"), row.names = FALSE)
+  write.csv(fctab_down, paste0(ptf, "/1_", vname, "_downregulated.csv"), row.names = FALSE)
+}
+```
+
+
+
+## Fishers to combine protein P
+
+This script combines P-values from multiple experimental conditions using Fisher's method, either via a custom implementation or the metap package. It also supports excluding specific sample columns and correcting for multiple testing using FDR.
+
+```{r}
+vname <- "limmaP"
+
+# Load the table of P-values previously generated from multiple projects
+# This table should have columns like 'uniprot', 'gene', and project-specific P-values (e.g., S1, S2, S3, ...)
+Ptab <- read.csv(paste0(ptf, "/1_", vname, "all.csv"))[,-1]  # Remove the first column (index or unnamed column)
+Ptab_up <- read.csv(paste0(ptf, "/1_", vname, "_upregulated.csv")) # 
+Ptab_down <- read.csv(paste0(ptf, "/1_", vname, "_downregulated.csv")) #
+```
+
+📂 1. Define Fisher's Method (Base R Implementation)
+
+```{r}
+# ---- Fisher's Method to Combine P-values Across Samples ----
+# Function to apply Fisher's method on a vector of p-values
+fisher_method <- function(pvec) {
+  pvec <- pvec[!is.na(pvec)]                          # Remove NAs
+  if (length(pvec) == 0) return(NA)                   # Return NA if no valid values
+  pvec <- pmin(pmax(pvec, 1e-15), 1 - 1e-15)          # Clamp P-values to avoid log(0)
+  chisq_stat <- -2 * sum(log(pvec))                   # Compute chi-squared statistic
+  p_combined <- pchisq(chisq_stat, df = 2 * length(pvec), lower.tail = FALSE)
+  return(p_combined)
+}
+
+```
+
+🔍 2. Select Sample Columns (Exclude Specific Columns if Needed)
+🧪 3. Apply Fisher's Method Row-Wise
+```{r}
+# Identify all sample columns starting with "S" followed by a digit (e.g., S1, S2, ...)
+all_sample_cols <- grep("^S\\d+", names(Ptab), value = TRUE)
+
+# Exclude specific columns (e.g., "S4")
+sample_cols <- setdiff(all_sample_cols, "S4")
+
+# Apply Fisher's method to each row
+Ptab$Fisher.P <- apply(Ptab[, sample_cols], 1, fisher_method)
+Ptab_up$Fisher.P <- apply(Ptab_up[, sample_cols], 1, fisher_method)
+Ptab_down$Fisher.P <- apply(Ptab_down[, sample_cols], 1, fisher_method)
+
+# Adjust for multiple testing (Benjamini-Hochberg FDR)
+Ptab$Fisher.FDR <- p.adjust(Ptab$Fisher.P, method = "BH")
+Ptab_up$Fisher.FDR <- p.adjust(Ptab_up$Fisher.P, method = "BH")
+Ptab_down$Fisher.FDR <- p.adjust(Ptab_down$Fisher.P, method = "BH")
+```
+
+```{r}
+library(dplyr)
+
+# ---- Add Direction Labels ----
+Ptab_up$direction <- "up"
+Ptab_down$direction <- "down"
+
+# ---- Merge Upregulated and Downregulated Tables ----
+combined <- rbind(Ptab_up, Ptab_down)
+
+# ---- Identify All Sample Columns (e.g., "S1", "S2", ...) ----
+s_cols <- grep("^S", names(combined), value = TRUE)
+
+# ---- Select for Each Uniprot the Row with Minimum FDR ----
+library(dplyr)
+final_table <- combined %>%
+  filter(!is.na(Fisher.P)) %>%
+  arrange(Fisher.FDR)
+
+# ---- Reorder Columns: Put Gene as 2nd Column ----
+final_table <- final_table %>%
+  select(uniprot, gene, everything())
+
+# ---- Add NA Ratio Column ----
+final_table$na_ratio <- apply(final_table[, s_cols], 1, function(x) {
+  mean(is.na(x))
+})
+
+# 查看结果
+head(final_table)
+thresholds <- c(0.05, 0.01, 0.001) # 887 18 4
+sapply(thresholds, function(t) sum(final_table$Fisher.FDR < t, na.rm = TRUE))
+
+
+# 可选保存
+# if (output == "T") {write.csv(final_table, paste0(ptf, "/2_FisherP.csv"), row.names = FALSE)}
+
+load(paste0(path,"/signature/3signature_1.RData"))
+
+# 取 FDR 排名前100的
+top100 <- final_table[order(final_table$Fisher.FDR), ][1:100, ]
+
+# 加入 FDR 筛选（< 0.05）
+pr2$pro.up <- unique(na.omit(top100$gene[top100$direction == "up" & top100$Fisher.FDR < 0.05]))
+pr2$pro.down <- unique(na.omit(top100$gene[top100$direction == "down" & top100$Fisher.FDR < 0.05]))
+
+# save(pr2,file=paste0(path,"/signature/3signature_1.RData"))
+```
+
+
+🧰 (Optional) Use metap::sumlog() for Fisher Combination
+Uncomment below to use the metap package instead of the custom method:
+```{r}
+# ---- Alternative: Use metap::sumlog() ----
+# library(metap)
+
+# Ptab$Fisher.P1 <- apply(Ptab[, sample_cols], 1, function(p) {
+#   p <- p[!is.na(p)]
+#   if (length(p) == 0) return(NA)
+#   sumlog(p)$p
+# })
+
+```
+
+### KEGG
+```{r}
+# 按 FDR 排序（从小到大），选择前100
+top100 <- final_table[order(final_table$Fisher.FDR), ][1:100, ]
+gene_symbols <- unique(na.omit(top100$gene))
+
+library(clusterProfiler)
+library(org.Hs.eg.db)
+
+gene_df <- bitr(gene_symbols,
+                fromType = "SYMBOL",
+                toType = "ENTREZID",
+                OrgDb = org.Hs.eg.db)
+
+entrez_ids <- gene_df$ENTREZID
+
+ekegg <- enrichKEGG(gene         = entrez_ids,
+                    organism     = 'hsa',
+                    pAdjustMethod= "BH",
+                    qvalueCutoff = 0.05)
+
+# KEGG通路图
+dotplot(ekegg, showCategory=20) + ggtitle("KEGG Pathway Enrichment")
+```
+
+
 
 ## Correlation
 ```{r}
@@ -876,5 +1300,137 @@ a<-as.matrix(all[,-1])
 rownames(a)<-all$gene
 chart.Correlation(a, histogram=TRUE, pch=19,na.action = na.omit)
 if(output=="T"){graph2pdf(file=paste0(ff,"/2_corplot_",vname,".pdf"),width=8,height=6)}
+```
+#5. DE genes
+## protein
+```{r}
+delist.pro<-data.frame()
+for(x in project.pro){
+  print(x)
+    y<-read.csv(paste0(ptf,"/1_DEgenelist",x,".csv"))[,-1]
+    y<-y[,-grep("ID",names(y))]
+    if(nrow(y)<1){next}
+    if(x%in%c(4,5)){
+      y$Comparison="t1vst0"
+    }
+    
+  y$project<-x
+  delist.pro<-rbind(delist.pro,y)
+}
+
+delist.pro$gene_name<-sapply(strsplit(delist.pro$gene_name, ";"), `[`, 1)
+
+deup.pro<-subset(delist.pro, t>=0)
+dedown.pro<-subset(delist.pro, t<0)
+```
+
+## RNA
+```{r}
+trend=c(2)
+delist<-data.frame()
+for(x in 1:11){
+  print(x)
+  if(x%in%trend){
+    y<-read.csv(paste0(tf1,"/2_DEgenelist",x,".csv"))[-16]
+    print(colnames(y)[16])}else{y<-read.csv(paste0(tf1,"/2_DEgenelist",x,".csv"))}
+  y$project<-x
+  delist<-rbind(delist,y)
+}
+
+deup<-subset(delist, t>=0)
+dedown<-subset(delist, t<0)
+```
+
+##Upset plot
+```{r}
+# RNA list
+upset_list <- list()
+for(i in project1){
+  upset_list<-append(upset_list,list(unique(delist$gene_name[which(delist$project==i)])))
+}
+names(upset_list)<-paste0("P",project1)
+
+for (i in project2) {
+  y<-subset(delist,project==i)
+  t1<-unique(delist$Comparison[which(delist$project==i)])[1]
+  t2<-unique(delist$Comparison[which(delist$project==i)])[2]
+  upset_list<-append(upset_list,list(unique(y$gene_name[which(y$Comparison==t1)])))
+  upset_list<-append(upset_list,list(unique(y$gene_name[which(y$Comparison==t2)])))
+  names(upset_list)
+}
+names(upset_list)[(length(project1)+1):length(upset_list)]<-paste0(rep(paste0("P",project2),each=2),rep(c("-t1","-t2"),time=length(project2)))
+```
+
+
+```{r}
+# protein list
+upset_list.pro <- list()
+for(i in project.pro1){
+  upset_list.pro<-append(upset_list.pro,list(unique(delist.pro$gene_name[which(delist.pro$project==i)])))
+}
+names(upset_list.pro)<-paste0("S",project.pro1)
+
+for (i in project.pro2) {
+  y<-subset(delist.pro,project==i)
+  t1<-unique(delist.pro$Comparison[which(delist.pro$project==i)])[1]
+  t2<-unique(delist.pro$Comparison[which(delist.pro$project==i)])[2]
+  upset_list.pro<-append(upset_list.pro,list(unique(y$gene_name[which(y$Comparison==t1)])))
+  upset_list.pro<-append(upset_list.pro,list(unique(y$gene_name[which(y$Comparison==t2)])))
+  names(upset_list.pro)
+}
+
+names(upset_list.pro)[(length(project.pro1)+1):length(upset_list.pro)]<-paste0(rep(paste0("S",project.pro2),each=2),rep(c("-t1","-t2"),time=length(project.pro2)))
+```
+
+
+```{r}
+upset_list.mix<-c(upset_list,upset_list.pro)
+```
+
+
+```{r}
+upset(fromList(upset_list.pro),
+      nsets=100,
+      nintersects=20,
+      order.by="freq",
+      keep.order=F,
+      mb.ratio=c(0.6,0.4))
+if(output=="T"){graph2ppt(file=paste0(pff,"/2_Upset_DEpro.pptx"),width=5,height=4.5)}
+
+upset(fromList(upset_list.mix),
+      nsets=100,
+      nintersects=40,
+      order.by="freq",
+      keep.order=F,
+      mb.ratio=c(0.6,0.4))
+if(output=="T"){graph2ppt(file=paste0(ff,"/2_Upset_DEpro+RNA.pptx"),width=6.5,height=5.5)}
+```
+## Venn
+```{r}
+# protein table
+vennlist<-upset_list.pro
+vennlist<-lapply(vennlist, function(x) x[!is.na(x)])
+vennlist<- Filter(function(x) length(x) > 0, vennlist)
+
+# Merge study with 2 time points
+for(i in project.pro2){
+  i=paste0("S",i)
+  s8_list <- vennlist[grep(i, names(vennlist))] # 找出名字中包含 "S8" 的元素
+  merged_s8 <- unlist(s8_list, use.names = FALSE)
+  
+  s8_names <- grep(i, names(vennlist), value = TRUE)
+  vennlist <- vennlist[!names(vennlist) %in% s8_names]
+  vennlist <- c(vennlist,list(merged_s8))
+  names(vennlist)[length(vennlist)]<-i
+}
+
+
+# install.packages("ggVennDiagram")
+library(ggVennDiagram)
+#vennlist<-sapply(vennlist,as.factor)
+ggVennDiagram(vennlist, label_alpha = 0) +
+  scale_fill_gradient(low = "#D6F0DE" , high = "#F4A460") +
+  theme_void()
+if(output=="T"){graph2ppt(file=paste0(pff,"/2_venn_DEpro.pptx"),width=4.5,height=4)}
 ```
 

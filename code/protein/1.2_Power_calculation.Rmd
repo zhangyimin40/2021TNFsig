@@ -1,0 +1,45 @@
+---
+title: "Power calculation"
+output:
+  html_document:
+    df_print: paged
+---
+
+```{r}
+path="W:/2022Meta"
+# path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+
+wd<-paste0(path,"/Data/protein/")
+ff<-paste0(path,"/Figure/protein")#figures
+tf<-paste0(path,"/Table/protein")#tables
+
+dir.create(ff,showWarnings = F)
+dir.create(tf,showWarnings = F)
+
+output<-"F"  #T or F
+# install.packages("ssize.fdr")
+library(ssize.fdr)
+```
+
+```{r}
+# 设置参数
+effect_size <- 0.5           # cohen's theta. m1-m2/s两组平均值差除以任意一组标准差,小0.2，中0.5，大0.8、 logfc?
+std_dev <- 0.17             # 蛋白质的标准差-s3 fragpipe raw data 2.7
+fdr <- 0.05                # FDR 阈值
+power <- 0.8               # 希望达到的功效 一般0.8
+pi0 <- 0.9                 # 非差异表达的比例（假设大部分蛋白都不变）
+
+# 计算需要多少个样本每组
+ssize.obj <- ssize.oneSamp(
+  delta = effect_size,
+  sigma = std_dev,
+  fdr = fdr,
+  power = power,
+  pi0 = pi0
+)
+
+# 查看结果
+ssize.obj$ssize
+```
+
