@@ -1,0 +1,88 @@
+---
+title: "Pathway figure"
+author: zhang.yim
+date: "`r format(Sys.time(), '%d %B, %Y')`"
+output:
+  prettydoc::html_pretty:
+   theme: leonids
+   highlight: github
+   toc: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(cache = TRUE, warnings=FALSE, echo=FALSE)
+```
+# Load data
+```{r}
+path="W:/2022Meta"
+#path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+
+#protein parameter
+wd<-paste0(path,"/Data/protein/3")
+ff<-paste0(path,"/Figure/integration")#figures
+tf<-paste0(path,"/Table/integration")#tables
+output<-"F"  #T or F
+
+# Load required packages
+required_packages <- c("pathview", "ggplot2", "export")
+# BiocManager::install(required_packages)
+
+# Load packages
+invisible(lapply(required_packages, library, character.only = TRUE))
+```
+ 
+ 构造表达数据（正值代表上调，负值代表下调）：
+
+```{r}
+gene_logfc <- c(
+  NFKBIA=1, TNFAIP3=1, NFKB2=1, BIRC3=1, CD83=1, IRF1=1,
+  NFKBIE=1, TNIP1=1, RELB=1,
+  TSC22D3=-1, ZNF503=-1
+)
+
+# 需要映射为 Entrez ID
+library(org.Hs.eg.db)
+ids <- bitr(names(gene_logfc), fromType="SYMBOL", toType="ENTREZID", OrgDb="org.Hs.eg.db")
+gene_logfc_entrez <- gene_logfc[ids$SYMBOL]
+names(gene_logfc_entrez) <- ids$ENTREZID
+
+setwd(ff)
+pathview(gene.data = gene_logfc_entrez,
+         pathway.id = "hsa04668",
+         species = "hsa",
+         limit = list(gene=1),
+         out.suffix = "rna_signature")
+```
+ 
+ 
+```{r}
+protein_logfc <- c(
+  # Downregulated proteins
+  NFKBIA = -1,
+  POLE2 = -1,
+  NUCKS1 = -1,
+  CRIP2 = -1,
+  PDCD4 = -1,
+  
+  # Upregulated proteins
+  SQSTM1 = 1,
+  ICAM1  = 1,
+  SELE   = 1
+)
+
+
+# 需要映射为 Entrez ID
+ids <- bitr(names(protein_logfc), fromType="SYMBOL", toType="ENTREZID", OrgDb="org.Hs.eg.db")
+protein_logfc_entrez <- protein_logfc[ids$SYMBOL]
+names(protein_logfc_entrez) <- ids$ENTREZID
+
+setwd(ff)
+pathview(gene.data = protein_logfc_entrez,
+         pathway.id = "hsa04668",
+         species = "hsa",
+         limit = list(gene=1),
+         out.suffix = "protein_signature")
+```
+ 
+ 
