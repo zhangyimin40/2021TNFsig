@@ -5,26 +5,25 @@ output: html_notebook
 
 # library
 ```{r}
-ff<-"W:/2022Meta/Figure/RNA/validation/1_ec_paper"#figures
-tf<-"W:/2022Meta/Table/RNA/validation/1"#tables
-wd<-paste0("W:/2022Meta/Data/RNA/Vali/1")
-wd1<-paste0("W:/2022Meta")
-# ff<-"/home/users/allstaff/zhang.yim/2022Meta/Figure/application/TCGA"
-# wd<-"/home/users/allstaff/zhang.yim/2022Meta/Data"
-# tf<-"/home/users/allstaff/zhang.yim/2022Meta/Table/application/TCGA"
-# wd<-paste0(/Users/yumi/Downloads/protein/",Projectno)
-# tf<-paste0(wd,"/Table")
-# ff<-paste0(wd,"/Figure")
+path="W:/2022Meta"
+path="/home/users/allstaff/zhang.yim/2022Meta"
+# path="/Users/yumi/Downloads/2022Meta"
+wd<-paste0(path,"/Data/RNA/Vali/1")
+ff<-paste0(path,"/Figure/RNA/validation/1_ec_paper")#figures
+tf<-paste0(path,"/Table/RNA/validation/1")#tables
+wd1<-path
+
 dir.create(ff,showWarnings = F)
 dir.create(tf,showWarnings = F)
 Projectno=1
-output<-"F"  #T or F
+output<-"T"  #T or F
 
 library(singscore)
 library(ggplot2)
 library(export)
 library(msigdbr)
 library(forcats)
+library(tidyverse)
 ```
 
 
@@ -33,12 +32,19 @@ library(forcats)
 ```{r}
 rna<-read.csv(paste0(wd,"/rna.csv"))
 load(paste0(wd1,"/signature/3signature_1.RData"))
+```
+
+
+```{r}
 # big signature
-sig1=pr2$DEup
-sig2=pr2$DEdown
-sig1=pr2$PRup
-sig2=pr2$PRdown
-sig1=pr2$ADO
+
+# sig1=pr2$DEup
+# sig2=pr2$DEdown
+# sig1=pr2$PRup
+# sig2=pr2$PRdown
+ sig1=unique(c(unlist(pr2$Hallmarkup),unlist(pr2$Hallmarkdown)))
+#sig1=pr2$combine
+
 
 exp<-as.matrix(rna[,-c(1:3)])
 rownames(exp)<-rna[,1]
@@ -65,25 +71,133 @@ meta[,4]<-as.factor(meta[,4])
 
 
 ```{r}
-scoredf <- simpleScore(rankData, upSet = sig1,downSet = sig2)
+scoredf <- simpleScore(rankData, upSet = sig1)
 scoredf
 plotRankDensity(rankData[,2,drop = FALSE], upSet = sig1, 
-                downSet = sig2, isInteractive = FALSE)
+                isInteractive = FALSE)
 # Sample annotations
 plotDispersion(scoredf,annot = meta$treat,isInteractive = FALSE)
 ```
 
+## P values line plot
 ```{r,eval=F}
-n="PR"
-  score1=data.frame(sample=meta$sample,score=scoredf$TotalScore,group=meta$treat,name="",time=meta$time)
-score1$sample<-fct_inorder(score1$sample)
-score1$time<-as.numeric(score1$time)
-score1$group<-factor(score1$group, levels=c("Sham","IFN","TNF","MIX"))
+thres <- 0
 
-p<- c(t.test(scoredf$TotalScore[which(meta$treat=="TNF" & meta$time>thres)],scoredf$TotalScore[which(meta$treat=="Sham")])$p.value,
-              t.test(scoredf$TotalScore[which(meta$treat=="TNF" & meta$time>thres)],scoredf$TotalScore[which(meta$treat=="IFN" & meta$time>thres)])$p.value,
-              t.test(scoredf$TotalScore[which(meta$treat=="Sham")],rep(0,length(which(meta$treat=="Sham"))))$p.value)
+# 3个不同的upSet，名字对应
+upSets <- list(
+  Combinedsig = pr2$combine,
+  Hallmark = c(pr2$Hallmarkup, pr2$Hallmarkdown),
+  IFNG = pr2$IFNG
+)
 
+# 循环处理三个得分
+for (name in names(upSets)) {
+  cat("== Processing score:", name, "==\n")
+  
+  scoredf <- simpleScore(rankData, upSet = upSets[[name]])
+  
+  score1 <- data.frame(
+    sample = meta$sample,
+    score = scoredf$TotalScore,
+    group = meta$treat,
+    name = "",
+    time = meta$time
+  )
+  score1$sample <- fct_inorder(score1$sample)
+  score1$time <- as.numeric(score1$time)
+  score1$group <- factor(score1$group, levels = c("Sham", "IFN", "TNF", "MIX"))
+  
+  # 自定义函数，获取满足条件的分数
+  get_scores <- function(treat_group, time_threshold = NULL) {
+    if (is.null(time_threshold)) {
+      return(scoredf$TotalScore[meta$treat == treat_group])
+    } else {
+      return(scoredf$TotalScore[meta$treat == treat_group & meta$time > time_threshold])
+    }
+  }
+  
+  # 计算p值
+  p_values <- c(
+    t.test(get_scores("TNF", thres), get_scores("Sham"))$p.value,
+    t.test(get_scores("TNF", thres), get_scores("IFN", thres))$p.value,
+    t.test(get_scores("Sham"), get_scores("IFN", thres))$p.value,
+    t.test(get_scores("MIX", thres), get_scores("IFN", thres))$p.value,
+    t.test(get_scores("Sham"), mu = 0)$p.value
+  )
+  
+  comparisons <- c(
+    "TNF (time > thres) vs Sham",
+    "TNF (time > thres) vs IFN (time > thres)",
+    "Sham vs IFN (time > thres)",
+    "MIX (time > thres) vs IFN (time > thres)",
+    "Sham vs 0 (single sample t-test)"
+  )
+  
+  for (i in seq_along(p_values)) {
+    cat(sprintf("%s: p = %.3g\n", comparisons[i], p_values[i]))
+  }
+  
+  cat("\n")  # 换行分隔
+  
+  # 计算每组每个时间点的均值和标准误
+summary_df <- score1 %>%
+  group_by(group, time) %>%
+  summarise(
+    mean_score = mean(score, na.rm = TRUE),
+    se = sd(score, na.rm = TRUE) / sqrt(n()),
+    .groups = "drop"
+  )
+
+# 自定义颜色
+custom_colors <- c(
+  "Sham" = "#1F77B4",  # 深蓝
+  "IFN" = "#FF7F0E",   # 橙色
+  "TNF" = "#D62728",   # 深红
+  "MIX" = "#9467BD"    # 紫色
+)
+
+# 绘图
+p <- ggplot(summary_df, aes(x = time, y = mean_score, color = group, group = group)) +
+  geom_line(size = 1) +
+  geom_point(size = 2) +
+  geom_errorbar(
+    aes(ymin = mean_score - se, ymax = mean_score + se),
+    width = 0.2,
+    size = 0.8,
+    position = position_dodge(0.05)
+  ) +
+  scale_x_continuous(breaks = unique(summary_df$time)) +
+  scale_color_manual(values = custom_colors) +
+  labs(
+    x = "Time (minutes)",
+    y = paste0(n, "-Derived Score"),
+    color = "Treatment"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    legend.position = "top",
+    panel.grid.minor = element_blank(),
+    panel.grid.major = element_line(color = "grey80")
+  )
+
+# 打印图形
+print(p)
+
+# 条件保存图形为 PowerPoint
+if (output == "T") {
+  graph2ppt(
+    file = paste0(ff, "/score_line_", n, ".pptx"),
+    width = 4.5,
+    height = 3.5
+  )
+}
+
+}
+
+```
+
+
+```{r,eval=F}
 ggplot(score1, aes(x=sample,y=score, fill=time)) + 
   geom_bar(stat = "identity") +
   labs(y=paste0(n," score"),x="",fill="Treat time(min)",title=paste0("ECs RNA-seq  ",n))+
@@ -94,8 +208,11 @@ ggplot(score1, aes(x=sample,y=score, fill=time)) +
         axis.ticks.x=element_blank(),
         plot.title = element_text(hjust = 0.5))
 
-print(p)
+# print(p)
+# if(output=="T"){graph2ppt(file=paste0(ff,"/score_",n,".pptx"),width=7,height=3.5)}
 ```
+
+
 
 
 ## msigdb
@@ -139,6 +256,76 @@ for(i in 1:length(name_d)){
 }
 names(score)<-c("Sample",name_s,name_d)
 ```
+
+
+```{r}
+# -----------------------------
+# Single gene sets (10)
+# -----------------------------
+
+single_collection <- gs_single[
+  match(name_s, gs_single$gs_name),
+  c("gs_name", "gs_collection")
+]
+
+# 检查
+single_collection
+
+# 统计collection
+table(single_collection$gs_collection)
+
+
+# -----------------------------
+# Double gene sets (24)
+# -----------------------------
+
+double_collection <- gs_double[, c("gs_name", "gs_collection")]
+
+# 去除_UP/_DN后缀
+double_collection$base_name <- gsub("_UP|_DN", "", double_collection$gs_name)
+
+# 每个gene set保留一条记录
+double_collection <- double_collection[
+  !duplicated(double_collection$base_name),
+]
+
+# 保留需要的24个gene sets
+double_collection <- double_collection[
+  double_collection$base_name %in% name_d,
+]
+
+# 检查
+double_collection[, c("base_name", "gs_collection")]
+
+# 统计collection
+table(double_collection$gs_collection)
+
+
+# -----------------------------
+# Final 34 gene sets
+# -----------------------------
+
+all_collection <- rbind(
+  data.frame(
+    gs_name = single_collection$gs_name,
+    gs_collection = single_collection$gs_collection
+  ),
+  data.frame(
+    gs_name = double_collection$base_name,
+    gs_collection = double_collection$gs_collection
+  )
+)
+
+# 检查总数
+nrow(all_collection)
+
+# 统计最终34个gene sets来源
+table(all_collection$gs_collection)
+
+# 查看详细对应关系
+all_collection[order(all_collection$gs_collection), ]
+```
+
 
 ## plot - compare
 ```{r,eval=F}
@@ -191,7 +378,7 @@ if(output=="T"){write.csv(ttab1,file=paste0(tf,"/RNAscore_P_",thres,"min.csv"))}
 ```{r}
 gs<-msigdbr(species = "human", category = "H")
 sig_single<-list("Hallmark"=gs$gene_symbol[which(gs$gs_name=="HALLMARK_TNFA_SIGNALING_VIA_NFKB")],
-                 "mouse"=pr2$ADO,"Mysigsingle"=unique(c(pr2$DEup,pr2$DEdown)))
+                 "mouse"=pr2$ADO,"Mysigsingle"=unique(c(pr2$DEup,pr2$DEdown)),"Fisher"=pr2$Fisher10,"Combine"=pr2$combine)
 sig_double_up<-list("Mysig"=pr2$DEup,
                     "PRsig"=pr2$PRup,
                     "Hallmark1"=pr2$Hallmarkup)
@@ -308,6 +495,8 @@ meta$rep<-sapply(meta$name,function(x){strsplit(x,"[.]")[[1]][2]})
 meta$treat<-as.factor(meta$treat)
 meta$rep<-as.factor(meta$rep)
 
+exp<-as.matrix(protein[,-c(1:2)])
+rownames(exp)<-gene
 expmean<-as.data.frame(matrix(nrow=nrow(protein),ncol=length(unique(meta$treat))))
 rownames(expmean)<-make.names(gene,unique = T)
 names(expmean)<-unique(meta$treat)
@@ -319,10 +508,18 @@ for (i in unique(meta$treat)) {
 }
 ```
 
-```{r,eval=F}
+```{r,eval=T}
+load(paste0(path,"/signature/proSignature.RData"))
+
 # big signature
 sig1=pr2$DEup
 sig2=pr2$DEdown
+
+sig1 <- pr2$pro.up
+sig2 <-pr2$pro.down
+
+sig1 <- unique(proSignature$rotein_up_endothelial) 
+sig2 <-unique(proSignature$protein_down_endothelial)
 
 #cell death signature
 sig1<-c("TNF","TNFRSF1A","TNFRSF1B","TNFRSF10","TNFRSF10A","TNFRSF10B","FASLG","FAS","FADD","TRADD","TRAF2","CASP8","CASP3","RIPK1","RIPK3","MLKL","NINJ1","PANX1")
@@ -335,8 +532,6 @@ rm(sig2)
 
 
 ```{r}
-exp<-as.matrix(protein[,-c(1:2)])
-rownames(exp)<-gene
 rankData <- rankGenes(exp)
 
 if(exists("sig2")==T){

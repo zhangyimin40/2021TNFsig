@@ -44,7 +44,7 @@ write.csv(data,file="C:/Users/zhang.yim/Downloads/TNF.csv")
 
 # load data
 ```{r}
-rna<-read.csv(paste0(wd,"/fpkm.csv"))
+rna<-read.csv(paste0(wd,"/rna.csv")) #fpkm.csv
 genecol=grep("Gene",names(rna))
 sname="DMSO"
 
@@ -91,11 +91,13 @@ ggplot(tab,aes(x=TNFexp,y=Score,color=group))+
 ```{r}
 gs<-msigdbr(species = "human", category = "H")
 sig_single<-list("Hallmark"=gs$gene_symbol[which(gs$gs_name=="HALLMARK_TNFA_SIGNALING_VIA_NFKB")],
-                 "mouse"=pr2$ADO,"Mysigsingle"=unique(c(pr2$DEup,pr2$DEdown)))
+                 "mouse"=pr2$ADO,"Mysigsingle"=unique(c(pr2$DEup,pr2$DEdown)),"Fisher"=pr2$Fisher10,"Combine"=pr2$combine)
 sig_double_up<-list("Mysig"=pr2$DEup,
-                    "PRsig"=pr2$PRup)
+                    "PRsig"=pr2$PRup,
+                    "Hallmark1"=pr2$Hallmarkup)
 sig_double_down<-list("Mysig"=pr2$DEdown,
-                    "PRsig"=pr2$PRdown)
+                    "PRsig"=pr2$PRdown,
+                    "Hallmark1"=pr2$Hallmarkdown)
 name_s<-names(sig_single)
 name_d<-names(sig_double_up)
 

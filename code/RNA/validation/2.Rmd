@@ -19,7 +19,7 @@ tf<-paste0(path,"/Table/RNA/validation/",Projectno)#tables
 dir.create(wd,showWarnings = F)
 dir.create(ff,showWarnings = F)
 dir.create(tf,showWarnings = F)
-output<-"F"  #T or F
+output<-"T"  #T or F
 
 pack=c("singscore","ggplot2","export","msigdbr","forcats","biomaRt","scales")
 # BiocManager::install(pack)
@@ -34,7 +34,7 @@ gunzip(file="C:/Users/zhang.yim/Downloads/GSE120579_TNF_genes.txt.gz")
 
 # load data
 ```{r,eval=F}
-rna<-read.csv(paste0(wd,"/rna.csv"))
+rna<-read.csv(paste0(wd,"/rna1.csv"))
 #transform gene name from gencode id to symbol
 rna$gene<-NA
 id<-gsub("[.].+$","",rna$Geneid)
@@ -46,11 +46,11 @@ symbol <- getBM(filters = "ensembl_gene_id",
                 values = id, 
                 mart = mart)
 rna$gene<-symbol$hgnc_symbol[match(id,symbol$ensembl_gene_id)]
-if(output=="T"){write.csv(rna,paste0(wd,"/rnatab.csv"))}
+if(output=="T"){write.csv(rna,paste0(wd,"/rna.csv"))}
 ```
 
 ```{r}
-rna<-read.csv(paste0(wd,"/rnatab.csv"))
+rna<-read.csv(paste0(wd,"/rna.csv"))
 rna<-rna[which(rna$gene!=""),]
 
 load(paste0(wd1,"/signature/3signature_1.RData"))
@@ -82,7 +82,7 @@ plotDispersion(scoredf,annot = meta$treat,isInteractive = FALSE)
 ```{r}
 gs<-msigdbr(species = "human", category = "H")
 sig_single<-list("Hallmark"=gs$gene_symbol[which(gs$gs_name=="HALLMARK_TNFA_SIGNALING_VIA_NFKB")],
-                 "mouse"=pr2$ADO,"Mysigsingle"=unique(c(pr2$DEup,pr2$DEdown)))
+                 "mouse"=pr2$ADO,"Mysigsingle"=unique(c(pr2$DEup,pr2$DEdown)),"Fisher"=pr2$Fisher10,"Combine"=pr2$combine)
 sig_double_up<-list("Mysig"=pr2$DEup,
                     "PRsig"=pr2$PRup,
                     "Hallmark1"=pr2$Hallmarkup)

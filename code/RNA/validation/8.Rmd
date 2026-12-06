@@ -19,7 +19,7 @@ tf<-paste0(path,"/Table/RNA/validation/",Projectno)#tables
 dir.create(wd,showWarnings = F)
 dir.create(ff,showWarnings = F)
 dir.create(tf,showWarnings = F)
-output<-"F"  #T or F
+output<-"T"  #T or F
 
 pack=c("singscore","ggplot2","export","msigdbr","forcats","biomaRt","poolr","scales")
 # BiocManager::install(pack)
@@ -78,11 +78,13 @@ ggplot(tab,aes(x=TNFexp,y=Score,color=group))+
 ```{r}
 gs<-msigdbr(species = "human", category = "H")
 sig_single<-list("Hallmark"=gs$gene_symbol[which(gs$gs_name=="HALLMARK_TNFA_SIGNALING_VIA_NFKB")],
-                 "mouse"=pr2$ADO,"Mysigsingle"=unique(c(pr2$DEup,pr2$DEdown)))
+                 "mouse"=pr2$ADO,"Mysigsingle"=unique(c(pr2$DEup,pr2$DEdown)),"Fisher"=pr2$Fisher10,"Combine"=pr2$combine)
 sig_double_up<-list("Mysig"=pr2$DEup,
-                    "PRsig"=pr2$PRup)
+                    "PRsig"=pr2$PRup,
+                    "Hallmark1"=pr2$Hallmarkup)
 sig_double_down<-list("Mysig"=pr2$DEdown,
-                    "PRsig"=pr2$PRdown)
+                    "PRsig"=pr2$PRdown,
+                    "Hallmark1"=pr2$Hallmarkdown)
 name_s<-names(sig_single)
 name_d<-names(sig_double_up)
 
